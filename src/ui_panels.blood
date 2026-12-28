@@ -1,0 +1,1434 @@
+namespace blithub.ui_panels
+
+priv const SPLIT_HANDLE_W: f32 = 6.0
+
+priv fn lower_eq(a: str, b: str) -> bool {
+    std.text.trim(std.text.lower(a)) == std.text.trim(std.text.lower(b))
+}
+
+priv fn join_strings(xs: Vec<str>, sep: str) -> str {
+    let out = ""
+    let i = 0u64
+    while i < xs.len() {
+        if i > 0u64 { out.push(sep) }
+        out.push(xs[i].clone())
+        i += 1u64
+    }
+    out
+}
+
+priv fn state_color(p: blithub.theme.Palette, state: str, is_draft: bool) -> ui.Color {
+    if is_draft { p.draft }
+    else if lower_eq(state, "open") { p.ok }
+    else if lower_eq(state, "merged") { p.merged }
+    else if lower_eq(state, "closed") { p.danger }
+    else { p.info }
+}
+
+priv fn backoff_label(level: blithub.model.BackoffLevel) -> str {
+    match level {
+        .Normal => "Normal",
+        .Slow2x => "2x",
+        .Slow4x => "4x",
+        .Paused => "PAUSED",
+    }
+}
+
+priv fn backoff_color(p: blithub.theme.Palette, level: blithub.model.BackoffLevel) -> ui.Color {
+    match level {
+        .Normal => p.ok,
+        .Slow2x => p.warn,
+        .Slow4x => p.warn,
+        .Paused => p.danger,
+    }
+}
+
+priv fn small_button_style(p: blithub.theme.Palette, m: blithub.theme.DensityMetrics, active: bool) -> ui.Style {
+    if active {
+        ui.Style {
+            bg: .Some(p.accent)
+            hover_bg: .Some(p.accent_hover)
+            pressed_bg: .Some(p.accent_hover)
+            border: .Some(p.accent)
+            border_w: 1.0
+            radius: 5.0
+            pad: ui.Insets.xy(9.0, 4.0)
+            color: .Some(p.accent_text)
+            hover_color: .Some(p.accent_text)
+            pressed_color: .Some(p.accent_text)
+            font: ui.Font.sized(m.font_meta + 0.5, ui.FACE_SEMIBOLD)
+        }
+    } else {
+        ui.Style {
+            bg: .Some(p.surface_raised)
+            hover_bg: .Some(p.row_hover)
+            pressed_bg: .Some(p.row_selected)
+            border: .Some(p.border)
+            hover_border: .Some(p.border_focus)
+            border_w: 1.0
+            radius: 5.0
+            pad: ui.Insets.xy(9.0, 4.0)
+            color: .Some(p.text)
+            hover_color: .Some(p.text)
+            font: ui.Font.sized(m.font_meta + 0.5, ui.FACE_MEDIUM)
+        }
+    }
+}
+
+priv fn text_style(p: blithub.theme.Palette, size: f32, face: u8, color: ui.Color) -> ui.Style {
+    ui.Style {
+        color: .Some(color)
+        font: ui.Font.sized(size, face)
+    }
+}
+
+priv fn pill(mut v: ui.View<blithub.state.Msg>, key: str, label: str, tone: ui.Color, p: blithub.theme.Palette) {
+    let row_st = v.style(blithub.theme.pill_style(p, tone))
+    let txt_st = v.style(text_style(p, 10.5, ui.FACE_MEDIUM, tone))
+    v.row(key, ui.Box { style: row_st, w: .Hug, h: .Hug, align: .Center }, |mut v| {
+        v.text("label", label, txt_st)
+    })
+}
+
+priv fn draw_toolbar(
+    mut v: ui.View<blithub.state.Msg>,
+    s: blithub.state.State,
+    p: blithub.theme.Palette,
+    m: blithub.theme.DensityMetrics,
+    kt: ui.tokens.Theme,
+) {
+    let bar_st = v.style(blithub.theme.toolbar_style(p, m))
+    let brand_st = v.style(text_style(p, m.font_title + 2.0, ui.FACE_BOLD, p.accent))
+    let badge_row_st = v.style(ui.Style {
+        bg: .Some(p.badge_bg)
+        border: .Some(p.border)
+        border_w: 1.0
+        radius: 4.0
+        pad: ui.Insets.xy(6.0, 2.0)
+    })
+    let badge_txt_st = v.style(text_style(p, m.font_meta, ui.FACE_SEMIBOLD, p.text_muted))
+    let idle_btn = v.style(small_button_style(p, m, false))
+    let active_btn = v.style(small_button_style(p, m, true))
+
+    v.row("toolbar", ui.Box { style: bar_st, w: .Fill, h: .Fixed { pt: m.toolbar_h }, gap: m.gap + 2.0, align: .Center }, |mut v| {
+        v.row("brand_group", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }, |mut v| {
+            v.text("brand", "BLithub", brand_st)
+            v.row("badge", ui.Box { style: badge_row_st, w: .Hug, h: .Hug, align: .Center }, |mut v| {
+                v.text("badge_t", "DESKTOP", badge_txt_st)
+            })
+        })
+
+        v.col("repo_wrap", ui.Box { w: .Fixed { pt: 230.0 }, h: .Hug }, |mut v| {
+            ui.kit.field(mut v, "repo_field", "Repo", s.repo_input, kt, |move change| .RepoInputChanged { change })
+        })
+        v.button_styled("repo_go", "Go", active_btn, .SubmitRepo)
+
+        v.button_styled("toggle_issues", if s.popped_issues { "Issues ↗" } else { "Issues" }, if s.show_issues { active_btn } else { idle_btn }, .TogglePanel { panel: .Issues })
+        v.button_styled("toggle_prs", if s.popped_prs { "PRs ↗" } else { "PRs" }, if s.show_prs { active_btn } else { idle_btn }, .TogglePanel { panel: .Prs })
+        v.button_styled("toggle_projects", if s.popped_projects { "Projects ↗" } else { "Projects" }, if s.show_projects { active_btn } else { idle_btn }, .TogglePanel { panel: .Projects })
+
+        v.col("search_wrap", ui.Box { w: .Fixed { pt: 190.0 }, h: .Hug }, |mut v| {
+            ui.kit.field(mut v, "search_field", "Search", s.search_input, kt, |move change| .SearchInputChanged { change })
+        })
+        if s.search_input.value.len() > 0 {
+            v.button_styled("clear_search", "Clear", idle_btn, .ClearSearch)
+        }
+        v.button_styled("refresh", "↻", idle_btn, .RefreshNow)
+
+        v.spacer("toolbar_push", .Fill, .Fixed { pt: 1.0 })
+
+        v.button_styled("theme_button", blithub.theme.theme_label(s.theme), idle_btn, .OpenModal { modal: .ThemePicker })
+
+        let eff = blithub.model.effective_poll_secs(s.poll_cfg, s.rate_limit)
+        let poll_label = if !s.poll_cfg.enabled { "Off" }
+            else if eff == 0u64 { "Paused" }
+            else { "${eff}s" }
+        let pct = blithub.model.rate_limit_pct(s.rate_limit)
+        let poll_text = "${poll_label} · ${pct}%"
+        v.button_styled("poll_button", poll_text, idle_btn, .OpenModal { modal: .PollSettings })
+    })
+}
+
+priv fn draw_split_handle(
+    mut v: ui.View<blithub.state.Msg>,
+    key: str,
+    p: blithub.theme.Palette,
+    total_w: f32,
+    floor_x: f32,
+    current: f32,
+    left_split: bool,
+) {
+    let handle_st = v.style(ui.Style {
+        bg: .Some(p.border)
+        hover_bg: .Some(p.accent)
+        pressed_bg: .Some(p.accent)
+        radius: 0.0
+    })
+    v.rect(key, ui.Box { style: handle_st, w: .Fixed { pt: SPLIT_HANDLE_W }, h: .Fill })
+    let tw = if total_w > 1.0 { total_w } else { 1.0 }
+    v.on_drag(|ev: ui.DragEvent| -> Option<blithub.state.Msg> {
+        if ev.kind is .Start || ev.kind is .Cancel {
+            .None
+        } else {
+            let target = (ev.x - floor_x) / tw
+            let delta = target - current
+            if left_split {
+                .Some(.DragSplitLeft { dx: delta })
+            } else {
+                .Some(.DragSplitMid { dx: delta })
+            }
+        }
+    })
+}
+
+priv fn draw_workspace(
+    mut v: ui.View<blithub.state.Msg>,
+    s: blithub.state.State,
+    p: blithub.theme.Palette,
+    m: blithub.theme.DensityMetrics,
+    kt: ui.tokens.Theme,
+) {
+    let issues_vis = s.show_issues && !s.popped_issues
+    let prs_vis = s.show_prs && !s.popped_prs
+    let projects_vis = s.show_projects && !s.popped_projects
+    let detail_vis = !(s.selected is .None) && !s.popped_detail
+    let after_issues = prs_vis || projects_vis || detail_vis
+    let after_prs = projects_vis || detail_vis
+
+    let vp = v.vp()
+    let total_w: f32 = if vp.w > 100.0 { vp.w } else { 1400.0 }
+    let left_w = total_w * blithub.state.clamp_split(s.split_left)
+    let mid_w = total_w * blithub.state.clamp_split(s.split_mid)
+    let empty_st = v.style(text_style(p, m.font_body, ui.FACE_REGULAR, p.text_subtle))
+
+    v.row("workspace", ui.Box { w: .Fill, h: .Fill, gap: 0.0, align: .Start }, |mut v| {
+        if issues_vis {
+            let w: ui.Sizing = if after_issues { ui.Sizing.Fixed { pt: left_w } } else { ui.Sizing.Fill }
+            draw_issues_panel(mut v, s, p, m, kt, w)
+            if after_issues {
+                draw_split_handle(mut v, "handle_left", p, total_w, 0.0, s.split_left, true)
+            }
+        }
+        if prs_vis {
+            let w: ui.Sizing = if after_prs { ui.Sizing.Fixed { pt: mid_w } } else { ui.Sizing.Fill }
+            draw_prs_panel(mut v, s, p, m, kt, w)
+            if after_prs {
+                let floor_x = if issues_vis { left_w + SPLIT_HANDLE_W } else { 0.0 }
+                draw_split_handle(mut v, "handle_mid", p, total_w, floor_x, s.split_mid, false)
+            }
+        }
+        if projects_vis {
+            draw_projects_panel(mut v, s, p, m, kt, .Fill)
+        }
+        if detail_vis {
+            draw_detail_panel(mut v, s, p, m, kt)
+        }
+        if !issues_vis && !prs_vis && !projects_vis && !detail_vis {
+            v.col("workspace_empty", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: m.gap }, |mut v| {
+                v.text("workspace_empty_t", "No panels open. Use the toolbar to show or dock a panel.", empty_st)
+            })
+        }
+    })
+}
+
+priv fn draw_issue_filters(
+    mut v: ui.View<blithub.state.Msg>,
+    s: blithub.state.State,
+    p: blithub.theme.Palette,
+    m: blithub.theme.DensityMetrics,
+) {
+    let idle_btn = v.style(small_button_style(p, m, false))
+    let active_btn = v.style(small_button_style(p, m, true))
+    v.row("issue_filters", ui.Box { w: .Fill, h: .Hug, gap: m.gap, align: .Center }, |mut v| {
+        let open_st = if s.issue_state == blithub.model.StateFilter.Open { active_btn } else { idle_btn }
+        let closed_st = if s.issue_state == blithub.model.StateFilter.Closed { active_btn } else { idle_btn }
+        let all_st = if s.issue_state == blithub.model.StateFilter.All { active_btn } else { idle_btn }
+        v.button_styled("issue_filter_open", "Open", open_st, .SetIssueState { filter: .Open })
+        v.button_styled("issue_filter_closed", "Closed", closed_st, .SetIssueState { filter: .Closed })
+        v.button_styled("issue_filter_all", "All", all_st, .SetIssueState { filter: .All })
+    })
+}
+
+priv fn draw_issue_list(
+    mut v: ui.View<blithub.state.Msg>,
+    s: blithub.state.State,
+    p: blithub.theme.Palette,
+    m: blithub.theme.DensityMetrics,
+) {
+    let row_idle = v.style(blithub.theme.row_style(p, m, false, false))
+    let row_sel = v.style(blithub.theme.row_style(p, m, false, true))
+    let num_st = v.style(text_style(p, m.font_meta, ui.FACE_MONO, p.text_muted))
+    let title_st = v.style(text_style(p, m.font_title, ui.FACE_SEMIBOLD, p.text))
+    let meta_st = v.style(text_style(p, m.font_meta, ui.FACE_REGULAR, p.text_muted))
+    let empty_st = v.style(text_style(p, m.font_body, ui.FACE_REGULAR, p.text_subtle))
+    let items = blithub.state.filtered_issues(s)
+    let has_any = s.issues.len() > 0
+
+    v.scroll("issues_scroll", ui.Box { w: .Fill, h: .Fill, gap: m.gap }, |mut v| {
+        if items.len() == 0 {
+            v.col("issues_empty", ui.Box { w: .Fill, h: .Hug, align: .Center, pad: ui.Insets.all(m.row_pad_y * 2.0) }, |mut v| {
+                v.text("issues_empty_t", if has_any { "No matching issues" } else { "No issues loaded" }, empty_st)
+            })
+        }
+        for issue in items {
+            let selected = match s.selected {
+                .Issue { number } => number == issue.number,
+                _ => false,
+            }
+            let row_st = if selected { row_sel } else { row_idle }
+            let tone = state_color(p, issue.state, false)
+            v.row("issue_row_${issue.number}", ui.Box { style: row_st, w: .Fill, h: .Hug, gap: m.gap, align: .Center }, |mut v| {
+                v.on_click(.SelectIssue { number: issue.number })
+                v.text("num", "#${issue.number}", num_st)
+                v.text_box("title", issue.title, .Fill, .Hug, title_st)
+                pill(mut v, "state", issue.state, tone, p)
+                v.text("author", "@${issue.author}", meta_st)
+                v.text("comments", "${issue.comment_count} comments", meta_st)
+            })
+        }
+    })
+}
+
+priv fn draw_issues_panel(
+    mut v: ui.View<blithub.state.Msg>,
+    s: blithub.state.State,
+    p: blithub.theme.Palette,
+    m: blithub.theme.DensityMetrics,
+    kt: ui.tokens.Theme,
+    w: ui.Sizing,
+) {
+    let frame_st = v.style(blithub.theme.panel_style(p, m))
+    let header_st = v.style(blithub.theme.panel_header_style(p, m))
+    let title_st = v.style(text_style(p, m.font_title, ui.FACE_SEMIBOLD, p.text))
+    let meta_st = v.style(text_style(p, m.font_meta, ui.FACE_REGULAR, p.text_muted))
+    let idle_btn = v.style(small_button_style(p, m, false))
+
+    v.col("issues_panel", ui.Box { style: frame_st, w: w, h: .Fill, gap: m.gap }, |mut v| {
+        v.row("issues_header", ui.Box { style: header_st, w: .Fill, h: .Fixed { pt: m.header_h }, gap: m.gap, align: .Center }, |mut v| {
+            v.text("issues_title", "Issues", title_st)
+            v.text("issues_count", "${s.issues.len()}", meta_st)
+            v.spacer("issues_header_grow", .Fill, .Fixed { pt: 1.0 })
+            v.button_styled("issues_popout", "↗", idle_btn, .PopOutPanel { panel: .Issues })
+        })
+        draw_issue_filters(mut v, s, p, m)
+        draw_issue_list(mut v, s, p, m)
+    })
+}
+
+priv fn draw_pr_filters(
+    mut v: ui.View<blithub.state.Msg>,
+    s: blithub.state.State,
+    p: blithub.theme.Palette,
+    m: blithub.theme.DensityMetrics,
+) {
+    let idle_btn = v.style(small_button_style(p, m, false))
+    let active_btn = v.style(small_button_style(p, m, true))
+    v.row("pr_filters", ui.Box { w: .Fill, h: .Hug, gap: m.gap, align: .Center }, |mut v| {
+        let open_st = if s.pr_state == blithub.model.StateFilter.Open { active_btn } else { idle_btn }
+        let closed_st = if s.pr_state == blithub.model.StateFilter.Closed { active_btn } else { idle_btn }
+        let all_st = if s.pr_state == blithub.model.StateFilter.All { active_btn } else { idle_btn }
+        v.button_styled("pr_filter_open", "Open", open_st, .SetPrState { filter: .Open })
+        v.button_styled("pr_filter_closed", "Closed", closed_st, .SetPrState { filter: .Closed })
+        v.button_styled("pr_filter_all", "All", all_st, .SetPrState { filter: .All })
+        v.spacer("pr_filters_gap", .Fixed { pt: m.gap }, .Fixed { pt: 1.0 })
+        let preset_all = if s.pr_preset == blithub.model.PrPreset.All { active_btn } else { idle_btn }
+        let preset_mine = if s.pr_preset == blithub.model.PrPreset.Mine { active_btn } else { idle_btn }
+        let preset_drafts = if s.pr_preset == blithub.model.PrPreset.Drafts { active_btn } else { idle_btn }
+        v.button_styled("pr_preset_all", "All PRs", preset_all, .SetPrPreset { preset: .All })
+        v.button_styled("pr_preset_mine", "Mine", preset_mine, .SetPrPreset { preset: .Mine })
+        v.button_styled("pr_preset_drafts", "Drafts", preset_drafts, .SetPrPreset { preset: .Drafts })
+    })
+}
+
+priv fn draw_pr_list(
+    mut v: ui.View<blithub.state.Msg>,
+    s: blithub.state.State,
+    p: blithub.theme.Palette,
+    m: blithub.theme.DensityMetrics,
+) {
+    let row_idle = v.style(blithub.theme.row_style(p, m, false, false))
+    let row_sel = v.style(blithub.theme.row_style(p, m, false, true))
+    let num_st = v.style(text_style(p, m.font_meta, ui.FACE_MONO, p.text_muted))
+    let title_st = v.style(text_style(p, m.font_title, ui.FACE_SEMIBOLD, p.text))
+    let meta_st = v.style(text_style(p, m.font_meta, ui.FACE_REGULAR, p.text_muted))
+    let empty_st = v.style(text_style(p, m.font_body, ui.FACE_REGULAR, p.text_subtle))
+    let items = blithub.state.filtered_prs(s)
+    let has_any = s.prs.len() > 0
+
+    v.scroll("prs_scroll", ui.Box { w: .Fill, h: .Fill, gap: m.gap }, |mut v| {
+        if items.len() == 0 {
+            v.col("prs_empty", ui.Box { w: .Fill, h: .Hug, align: .Center, pad: ui.Insets.all(m.row_pad_y * 2.0) }, |mut v| {
+                v.text("prs_empty_t", if has_any { "No matching pull requests" } else { "No pull requests loaded" }, empty_st)
+            })
+        }
+        for pr in items {
+            let selected = match s.selected {
+                .Pr { number } => number == pr.number,
+                _ => false,
+            }
+            let row_st = if selected { row_sel } else { row_idle }
+            let tone = state_color(p, pr.state, pr.is_draft)
+            v.row("pr_row_${pr.number}", ui.Box { style: row_st, w: .Fill, h: .Hug, gap: m.gap, align: .Center }, |mut v| {
+                v.on_click(.SelectPr { number: pr.number })
+                v.text("num", "#${pr.number}", num_st)
+                v.text_box("title", pr.title, .Fill, .Hug, title_st)
+                if pr.is_draft {
+                    pill(mut v, "draft", "DRAFT", p.draft, p)
+                } else {
+                    pill(mut v, "state", pr.state, tone, p)
+                }
+                v.text("author", "@${pr.author}", meta_st)
+                if pr.ci_state.len() > 0 {
+                    v.text("ci", pr.ci_state, meta_st)
+                }
+                v.text("comments", "${pr.comment_count} comments", meta_st)
+            })
+        }
+    })
+}
+
+priv fn draw_prs_panel(
+    mut v: ui.View<blithub.state.Msg>,
+    s: blithub.state.State,
+    p: blithub.theme.Palette,
+    m: blithub.theme.DensityMetrics,
+    kt: ui.tokens.Theme,
+    w: ui.Sizing,
+) {
+    let frame_st = v.style(blithub.theme.panel_style(p, m))
+    let header_st = v.style(blithub.theme.panel_header_style(p, m))
+    let title_st = v.style(text_style(p, m.font_title, ui.FACE_SEMIBOLD, p.text))
+    let meta_st = v.style(text_style(p, m.font_meta, ui.FACE_REGULAR, p.text_muted))
+    let idle_btn = v.style(small_button_style(p, m, false))
+
+    v.col("prs_panel", ui.Box { style: frame_st, w: w, h: .Fill, gap: m.gap }, |mut v| {
+        v.row("prs_header", ui.Box { style: header_st, w: .Fill, h: .Fixed { pt: m.header_h }, gap: m.gap, align: .Center }, |mut v| {
+            v.text("prs_title", "Pull Requests", title_st)
+            v.text("prs_count", "${s.prs.len()}", meta_st)
+            v.spacer("prs_header_grow", .Fill, .Fixed { pt: 1.0 })
+            v.button_styled("prs_popout", "↗", idle_btn, .PopOutPanel { panel: .Prs })
+        })
+        draw_pr_filters(mut v, s, p, m)
+        draw_pr_list(mut v, s, p, m)
+    })
+}
+
+priv fn project_original_index(s: blithub.state.State, item_id: str) -> u64 {
+    let j = 0u64
+    while j < s.project_items.len() {
+        if s.project_items[j].id == item_id { return j }
+        j += 1u64
+    }
+    0u64
+}
+
+priv fn draw_project_selector(
+    mut v: ui.View<blithub.state.Msg>,
+    s: blithub.state.State,
+    p: blithub.theme.Palette,
+    m: blithub.theme.DensityMetrics,
+) {
+    let idle_row = v.style(blithub.theme.row_style(p, m, false, false))
+    let sel_row = v.style(blithub.theme.row_style(p, m, false, true))
+    let title_st = v.style(text_style(p, m.font_body, ui.FACE_MEDIUM, p.text))
+    let meta_st = v.style(text_style(p, m.font_meta, ui.FACE_REGULAR, p.text_muted))
+    let empty_st = v.style(text_style(p, m.font_meta, ui.FACE_REGULAR, p.text_subtle))
+
+    if s.projects.len() == 0 {
+        v.text("projects_none", "No projects loaded", empty_st)
+    } else {
+        v.col("project_selector", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }, |mut v| {
+            for pmeta in s.projects {
+                let active = pmeta.number == s.selected_project_number
+                let row_st = if active { sel_row } else { idle_row }
+                v.row("project_tab_${pmeta.number}", ui.Box { style: row_st, w: .Fill, h: .Hug, gap: m.gap, align: .Center }, |mut v| {
+                    v.on_click(.SelectProject { number: pmeta.number })
+                    v.text_box("p_title", pmeta.title, .Fill, .Hug, title_st)
+                    v.text("p_count", "${pmeta.item_count} items", meta_st)
+                })
+            }
+        })
+    }
+}
+
+priv fn draw_project_item_list(
+    mut v: ui.View<blithub.state.Msg>,
+    s: blithub.state.State,
+    p: blithub.theme.Palette,
+    m: blithub.theme.DensityMetrics,
+) {
+    let row_idle = v.style(blithub.theme.row_style(p, m, false, false))
+    let row_sel = v.style(blithub.theme.row_style(p, m, false, true))
+    let title_st = v.style(text_style(p, m.font_body, ui.FACE_MEDIUM, p.text))
+    let meta_st = v.style(text_style(p, m.font_meta, ui.FACE_REGULAR, p.text_muted))
+    let empty_st = v.style(text_style(p, m.font_body, ui.FACE_REGULAR, p.text_subtle))
+    let items = blithub.state.filtered_project_items(s)
+
+    v.scroll("project_items_scroll", ui.Box { w: .Fill, h: .Fill, gap: m.gap }, |mut v| {
+        if items.len() == 0 {
+            v.col("project_items_empty_box", ui.Box { w: .Fill, h: .Hug, align: .Center, pad: ui.Insets.all(m.row_pad_y * 2.0) }, |mut v| {
+                v.text("project_items_empty", if s.selected_project_number == 0u64 { "Select a project" } else { "No matching project items" }, empty_st)
+            })
+        }
+        for item in items {
+            let original_ix = project_original_index(s, item.id)
+            let selected = match s.selected {
+                .ProjectItem { index } => index == original_ix,
+                _ => false,
+            }
+            let row_st = if selected { row_sel } else { row_idle }
+            let status_tone = if lower_eq(item.status, "done") { p.ok }
+                else if lower_eq(item.status, "in progress") { p.info }
+                else { p.info }
+            v.row("project_item_${original_ix}", ui.Box { style: row_st, w: .Fill, h: .Hug, gap: m.gap, align: .Center }, |mut v| {
+                v.on_click(.SelectProjectItem { index: original_ix })
+                v.text_box("item_title", item.title, .Fill, .Hug, title_st)
+                if item.status.len() > 0 {
+                    pill(mut v, "item_status", item.status, status_tone, p)
+                }
+                if item.item_type.len() > 0 {
+                    v.text("item_type", item.item_type, meta_st)
+                }
+                if item.number > 0u64 {
+                    v.text("item_num", "#${item.number}", meta_st)
+                }
+            })
+        }
+    })
+}
+
+priv fn draw_projects_panel(
+    mut v: ui.View<blithub.state.Msg>,
+    s: blithub.state.State,
+    p: blithub.theme.Palette,
+    m: blithub.theme.DensityMetrics,
+    kt: ui.tokens.Theme,
+    w: ui.Sizing,
+) {
+    let frame_st = v.style(blithub.theme.panel_style(p, m))
+    let header_st = v.style(blithub.theme.panel_header_style(p, m))
+    let title_st = v.style(text_style(p, m.font_title, ui.FACE_SEMIBOLD, p.text))
+    let meta_st = v.style(text_style(p, m.font_meta, ui.FACE_REGULAR, p.text_muted))
+    let idle_btn = v.style(small_button_style(p, m, false))
+
+    v.col("projects_panel", ui.Box { style: frame_st, w: w, h: .Fill, gap: m.gap }, |mut v| {
+        v.row("projects_header", ui.Box { style: header_st, w: .Fill, h: .Fixed { pt: m.header_h }, gap: m.gap, align: .Center }, |mut v| {
+            v.text("projects_title", "Projects", title_st)
+            v.text("projects_count", "${s.project_items.len()}", meta_st)
+            v.spacer("projects_header_grow", .Fill, .Fixed { pt: 1.0 })
+            v.button_styled("projects_popout", "↗", idle_btn, .PopOutPanel { panel: .Projects })
+        })
+        draw_project_selector(mut v, s, p, m)
+        draw_project_item_list(mut v, s, p, m)
+    })
+}
+
+priv fn find_pr_index(s: blithub.state.State, number: u64) -> Option<u64> {
+    let i = 0u64
+    while i < s.prs.len() {
+        if s.prs[i].number == number { return .Some(i) }
+        i += 1u64
+    }
+    .None
+}
+
+priv fn find_issue_index(s: blithub.state.State, number: u64) -> Option<u64> {
+    let i = 0u64
+    while i < s.issues.len() {
+        if s.issues[i].number == number { return .Some(i) }
+        i += 1u64
+    }
+    .None
+}
+
+priv fn selected_url(s: blithub.state.State) -> str {
+    match s.selected {
+        .Pr { number } => {
+            match find_pr_index(s, number) {
+                .Some(ix) => s.prs[ix].url.clone(),
+                .None => "",
+            }
+        }
+        .Issue { number } => {
+            match find_issue_index(s, number) {
+                .Some(ix) => s.issues[ix].url.clone(),
+                .None => "",
+            }
+        }
+        .ProjectItem { index } => {
+            if index < s.project_items.len() { s.project_items[index].url.clone() } else { "" }
+        }
+        .None => "",
+    }
+}
+
+priv fn draw_comments(
+    mut v: ui.View<blithub.state.Msg>,
+    key: str,
+    comments: Vec<blithub.model.CommentItem>,
+    p: blithub.theme.Palette,
+    m: blithub.theme.DensityMetrics,
+) {
+    let meta_st = v.style(text_style(p, m.font_meta, ui.FACE_MEDIUM, p.text_muted))
+    let body_st = v.style(text_style(p, m.font_body, ui.FACE_REGULAR, p.text))
+    for ci in 0..comments.len() {
+        let c = comments[ci]
+        let box_st = v.style(ui.Style {
+            bg: .Some(p.surface_sunken)
+            border: .Some(p.border)
+            border_w: 1.0
+            radius: 6.0
+            pad: ui.Insets.all(m.gap * 1.5)
+        })
+        v.col("${key}_${ci}", ui.Box { style: box_st, w: .Fill, h: .Hug, gap: m.gap }, |mut v| {
+            v.text("c_meta", "@${c.author} · ${c.created_at}", meta_st)
+            v.text_box("c_body", c.body, .Fill, .Hug, body_st)
+        })
+    }
+}
+
+priv fn draw_pr_detail(
+    mut v: ui.View<blithub.state.Msg>,
+    s: blithub.state.State,
+    number: u64,
+    p: blithub.theme.Palette,
+    m: blithub.theme.DensityMetrics,
+) {
+    let title_st = v.style(text_style(p, m.font_title + 2.0, ui.FACE_BOLD, p.text))
+    let section_st = v.style(text_style(p, m.font_title, ui.FACE_SEMIBOLD, p.text_muted))
+    let body_st = v.style(text_style(p, m.font_body, ui.FACE_REGULAR, p.text))
+    let meta_st = v.style(text_style(p, m.font_meta, ui.FACE_REGULAR, p.text_muted))
+    let empty_st = v.style(text_style(p, m.font_body, ui.FACE_REGULAR, p.text_subtle))
+
+    let ix_opt = find_pr_index(s, number)
+    if ix_opt is .Some(ix) {
+        let pr = s.prs[ix]
+        let tone = state_color(p, pr.state, pr.is_draft)
+        v.row("pr_detail_head", ui.Box { w: .Fill, h: .Hug, gap: m.gap, align: .Center }, |mut v| {
+            v.text("d_pr_num", "#${pr.number}", meta_st)
+            pill(mut v, "d_pr_state", pr.state, tone, p)
+            if pr.is_draft { pill(mut v, "d_pr_draft", "DRAFT", p.draft, p) }
+            if pr.ci_state.len() > 0 { v.text("d_pr_ci", "CI: ${pr.ci_state}", meta_st) }
+            if pr.mergeable.len() > 0 { v.text("d_pr_merge", "Mergeable: ${pr.mergeable}", meta_st) }
+        })
+        v.text_box("d_pr_title", pr.title, .Fill, .Hug, title_st)
+        v.text("d_pr_branches", "${pr.head_ref} → ${pr.base_ref}", meta_st)
+        v.text("d_pr_stats", "@${pr.author} · +${pr.additions} -${pr.deletions} · ${pr.changed_files} files · ${pr.comment_count} comments", meta_st)
+        if pr.labels.len() > 0 {
+            v.row("d_pr_labels", ui.Box { w: .Fill, h: .Hug, gap: m.gap, align: .Center }, |mut v| {
+                for li in 0..pr.labels.len() {
+                    let lbl = pr.labels[li]
+                    let col = blithub.theme.parse_hex_color(lbl.color, p.info)
+                    pill(mut v, "d_lbl_${li}", lbl.name, col, p)
+                }
+            })
+        }
+        if pr.review_requests.len() > 0 {
+            let reqs = join_strings(pr.review_requests, ", ")
+            v.text("d_pr_reviewers", "Review requested: ${reqs}", meta_st)
+        }
+    } else {
+        v.text("d_pr_missing", "Pull request #${number} is not in the loaded list.", empty_st)
+    }
+
+    match s.pr_detail {
+        .Some(d) => {
+            if d.loaded {
+                let decision = if d.review_decision.len() > 0 { d.review_decision.clone() } else { "none" }
+                let merge_state = if d.merge_state_status.len() > 0 { d.merge_state_status.clone() } else { "unknown" }
+                v.text("d_pr_decision", "Review: ${decision} · Merge state: ${merge_state}", meta_st)
+                if d.assignees.len() > 0 {
+                    let assignees = join_strings(d.assignees, ", ")
+                    v.text("d_pr_assignees", "Assignees: ${assignees}", meta_st)
+                }
+                if d.body.len() > 0 {
+                    v.text("d_pr_body_label", "Description", section_st)
+                    v.text_box("d_pr_body", d.body, .Fill, .Hug, body_st)
+                }
+                if d.checks.len() > 0 {
+                    v.text("d_pr_checks_label", "Checks (${d.checks.len()})", section_st)
+                    for ci in 0..d.checks.len() {
+                        let chk = d.checks[ci]
+                        let line = "${chk.name} · ${chk.status} ${chk.conclusion}"
+                        v.text("d_chk_${ci}", line, body_st)
+                    }
+                }
+                if d.comments.len() > 0 {
+                    v.text("d_pr_comments_label", "Comments (${d.comments.len()})", section_st)
+                    draw_comments(mut v, "pr_comment", d.comments, p, m)
+                }
+            } else {
+                v.text("d_pr_loading", "Loading details…", meta_st)
+            }
+        }
+        .None => {
+            if s.loading_detail {
+                v.text("d_pr_loading", "Loading details…", meta_st)
+            } else {
+                v.text("d_pr_no_detail", "No extra details loaded.", meta_st)
+            }
+        }
+    }
+}
+
+priv fn draw_issue_detail(
+    mut v: ui.View<blithub.state.Msg>,
+    s: blithub.state.State,
+    number: u64,
+    p: blithub.theme.Palette,
+    m: blithub.theme.DensityMetrics,
+) {
+    let title_st = v.style(text_style(p, m.font_title + 2.0, ui.FACE_BOLD, p.text))
+    let section_st = v.style(text_style(p, m.font_title, ui.FACE_SEMIBOLD, p.text_muted))
+    let body_st = v.style(text_style(p, m.font_body, ui.FACE_REGULAR, p.text))
+    let meta_st = v.style(text_style(p, m.font_meta, ui.FACE_REGULAR, p.text_muted))
+    let empty_st = v.style(text_style(p, m.font_body, ui.FACE_REGULAR, p.text_subtle))
+
+    let ix_opt = find_issue_index(s, number)
+    if ix_opt is .Some(ix) {
+        let issue = s.issues[ix]
+        let tone = state_color(p, issue.state, false)
+        v.row("issue_detail_head", ui.Box { w: .Fill, h: .Hug, gap: m.gap, align: .Center }, |mut v| {
+            v.text("d_issue_num", "#${issue.number}", meta_st)
+            pill(mut v, "d_issue_state", issue.state, tone, p)
+            if issue.state_reason.len() > 0 { v.text("d_issue_reason", issue.state_reason, meta_st) }
+        })
+        v.text_box("d_issue_title", issue.title, .Fill, .Hug, title_st)
+        v.text("d_issue_meta", "@${issue.author} · ${issue.comment_count} comments", meta_st)
+        if issue.assignees.len() > 0 {
+            let assignees = join_strings(issue.assignees, ", ")
+            v.text("d_issue_assignees", "Assignees: ${assignees}", meta_st)
+        }
+        if issue.labels.len() > 0 {
+            v.row("d_issue_labels", ui.Box { w: .Fill, h: .Hug, gap: m.gap, align: .Center }, |mut v| {
+                for li in 0..issue.labels.len() {
+                    let lbl = issue.labels[li]
+                    let col = blithub.theme.parse_hex_color(lbl.color, p.info)
+                    pill(mut v, "d_ilbl_${li}", lbl.name, col, p)
+                }
+            })
+        }
+    } else {
+        v.text("d_issue_missing", "Issue #${number} is not in the loaded list.", empty_st)
+    }
+
+    match s.issue_detail {
+        .Some(d) => {
+            if d.loaded {
+                if d.milestone.len() > 0 {
+                    v.text("d_issue_milestone", "Milestone: ${d.milestone}", meta_st)
+                }
+                if d.body.len() > 0 {
+                    v.text("d_issue_body_label", "Description", section_st)
+                    v.text_box("d_issue_body", d.body, .Fill, .Hug, body_st)
+                }
+                if d.comments.len() > 0 {
+                    v.text("d_issue_comments_label", "Comments (${d.comments.len()})", section_st)
+                    draw_comments(mut v, "issue_comment", d.comments, p, m)
+                }
+            } else {
+                v.text("d_issue_loading", "Loading details…", meta_st)
+            }
+        }
+        .None => {
+            if s.loading_detail {
+                v.text("d_issue_loading", "Loading details…", meta_st)
+            } else {
+                v.text("d_issue_no_detail", "No extra details loaded.", meta_st)
+            }
+        }
+    }
+}
+
+priv fn draw_project_item_detail(
+    mut v: ui.View<blithub.state.Msg>,
+    s: blithub.state.State,
+    index: u64,
+    p: blithub.theme.Palette,
+    m: blithub.theme.DensityMetrics,
+) {
+    let title_st = v.style(text_style(p, m.font_title + 2.0, ui.FACE_BOLD, p.text))
+    let body_st = v.style(text_style(p, m.font_body, ui.FACE_REGULAR, p.text))
+    let meta_st = v.style(text_style(p, m.font_meta, ui.FACE_REGULAR, p.text_muted))
+    let empty_st = v.style(text_style(p, m.font_body, ui.FACE_REGULAR, p.text_subtle))
+
+    if index < s.project_items.len() {
+        let item = s.project_items[index]
+        let tone = if lower_eq(item.state, "closed") { p.merged } else { p.info }
+        v.row("proj_detail_head", ui.Box { w: .Fill, h: .Hug, gap: m.gap, align: .Center }, |mut v| {
+            if item.item_type.len() > 0 { v.text("proj_type", item.item_type, meta_st) }
+            if item.number > 0u64 { v.text("proj_num", "#${item.number}", meta_st) }
+            if item.state.len() > 0 { pill(mut v, "proj_state", item.state, tone, p) }
+            if item.status.len() > 0 { pill(mut v, "proj_status", item.status, p.accent, p) }
+        })
+        v.text_box("proj_title", item.title, .Fill, .Hug, title_st)
+        if item.repo.len() > 0 {
+            v.text("proj_repo", item.repo, meta_st)
+        }
+        if item.fields.len() > 0 {
+            v.col("proj_fields", ui.Box { w: .Fill, h: .Hug, gap: m.gap }, |mut v| {
+                for fi in 0..item.fields.len() {
+                    let f = item.fields[fi]
+                    v.text("proj_field_${fi}", "${f.field_name}: ${f.value}", body_st)
+                }
+            })
+        }
+    } else {
+        v.text("proj_detail_missing", "Project item is no longer available.", empty_st)
+    }
+}
+
+priv fn draw_detail_body(
+    mut v: ui.View<blithub.state.Msg>,
+    s: blithub.state.State,
+    p: blithub.theme.Palette,
+    m: blithub.theme.DensityMetrics,
+) {
+    let empty_st = v.style(text_style(p, m.font_body, ui.FACE_REGULAR, p.text_subtle))
+    v.scroll("detail_scroll", ui.Box { w: .Fill, h: .Fill, gap: m.gap * 1.5 }, |mut v| {
+        match s.selected {
+            .Pr { number } => draw_pr_detail(mut v, s, number, p, m),
+            .Issue { number } => draw_issue_detail(mut v, s, number, p, m),
+            .ProjectItem { index } => draw_project_item_detail(mut v, s, index, p, m),
+            .None => {
+                let box_st = v.style(ui.Style {
+                    bg: .Some(p.surface_sunken)
+                    border: .Some(p.border)
+                    border_w: 1.0
+                    radius: 6.0
+                    pad: ui.Insets.all(m.gap * 2.0)
+                })
+                v.col("detail_empty", ui.Box { style: box_st, w: .Fill, h: .Hug, align: .Center }, |mut v| {
+                    v.text("detail_empty_t", "Select an issue, pull request, or project item to view details.", empty_st)
+                })
+            }
+        }
+    })
+}
+
+priv fn draw_detail_panel(
+    mut v: ui.View<blithub.state.Msg>,
+    s: blithub.state.State,
+    p: blithub.theme.Palette,
+    m: blithub.theme.DensityMetrics,
+    kt: ui.tokens.Theme,
+) {
+    let frame_st = v.style(blithub.theme.panel_style(p, m))
+    let header_st = v.style(blithub.theme.panel_header_style(p, m))
+    let title_st = v.style(text_style(p, m.font_title, ui.FACE_SEMIBOLD, p.text))
+    let idle_btn = v.style(small_button_style(p, m, false))
+    let active_btn = v.style(small_button_style(p, m, true))
+
+    v.col("detail_panel", ui.Box { style: frame_st, w: .Fill, h: .Fill, gap: m.gap }, |mut v| {
+        let url = selected_url(s)
+        v.row("detail_header", ui.Box { style: header_st, w: .Fill, h: .Fixed { pt: m.header_h }, gap: m.gap, align: .Center }, |mut v| {
+            v.text("detail_title", "Detail", title_st)
+            v.spacer("detail_header_grow", .Fill, .Fixed { pt: 1.0 })
+            if url.len() > 0 {
+                v.button_styled("detail_open", "Open in Browser", active_btn, .OpenExternalUrl { url: url.clone() })
+            }
+            v.button_styled("detail_popout", "↗", idle_btn, .PopOutDetail)
+            v.button_styled("detail_close", "×", idle_btn, .CloseDetail)
+        })
+        draw_detail_body(mut v, s, p, m)
+    })
+}
+
+priv fn draw_status_bar(
+    mut v: ui.View<blithub.state.Msg>,
+    s: blithub.state.State,
+    p: blithub.theme.Palette,
+    m: blithub.theme.DensityMetrics,
+) {
+    let bar_st = v.style(blithub.theme.status_bar_style(p, m))
+    let text_st = v.style(text_style(p, m.font_meta, ui.FACE_REGULAR, p.text_muted))
+    let err_st = v.style(text_style(p, m.font_meta, ui.FACE_MEDIUM, p.danger))
+    let warn_st = v.style(text_style(p, m.font_meta, ui.FACE_MEDIUM, p.warn))
+
+    v.row("status_bar", ui.Box { style: bar_st, w: .Fill, h: .Hug, gap: m.gap + 2.0, align: .Center }, |mut v| {
+        let repo_text = match s.repo {
+            .Some(r) => "${r.owner}/${r.name}",
+            .None => "No repo",
+        }
+        v.text("status_repo", repo_text, text_st)
+        if s.is_org { pill(mut v, "status_org", "ORG", p.info, p) }
+        if s.loading_dashboard {
+            v.text("status_loading", "Refreshing…", text_st)
+        }
+        v.spacer("status_push", .Fill, .Fixed { pt: 1.0 })
+
+        let pct = blithub.model.rate_limit_pct(s.rate_limit)
+        let quota_tone = if pct < 10u64 { p.danger } else if pct < 20u64 { p.warn } else { p.ok }
+        let quota_text = "${s.rate_limit.remaining}/${s.rate_limit.limit} · ${pct}% · ${s.rate_limit.cost}pt"
+        pill(mut v, "status_quota", quota_text, quota_tone, p)
+
+        let backoff = blithub.model.compute_backoff(s.rate_limit, s.poll_cfg.adaptive_backoff)
+        if !(backoff is .Normal) {
+            let bcolor = backoff_color(p, backoff)
+            let blabel = backoff_label(backoff)
+            pill(mut v, "status_backoff", blabel, bcolor, p)
+        }
+
+        let eff = blithub.model.effective_poll_secs(s.poll_cfg, s.rate_limit)
+        let poll_text = if eff > 0u64 { "Next: ${s.seconds_until_poll}s" } else { "Manual" }
+        v.text("status_poll", poll_text, text_st)
+
+        if s.last_error.len() > 0 {
+            v.text("status_error", s.last_error, err_st)
+        } else if s.warning.len() > 0 {
+            v.text("status_warning", s.warning, warn_st)
+        }
+    })
+}
+
+priv fn draw_theme_modal(
+    mut v: ui.View<blithub.state.Msg>,
+    s: blithub.state.State,
+    p: blithub.theme.Palette,
+    m: blithub.theme.DensityMetrics,
+    kt: ui.tokens.Theme,
+) {
+    let scrim_st = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(p.scrim) })
+    let card_st = v.style(blithub.theme.modal_card_style(p, m))
+    let title_st = v.style(text_style(p, m.font_title + 2.0, ui.FACE_BOLD, p.text))
+    let name_st = v.style(text_style(p, m.font_title, ui.FACE_SEMIBOLD, p.text))
+    let meta_st = v.style(text_style(p, m.font_meta, ui.FACE_REGULAR, p.text_muted))
+    let idle_btn = v.style(small_button_style(p, m, false))
+    let active_btn = v.style(small_button_style(p, m, true))
+    let theme_row_st = v.style(ui.Style {
+        bg: .Some(p.surface)
+        hover_bg: .Some(p.row_hover)
+        pressed_bg: .Some(p.row_selected)
+        border: .Some(p.border)
+        hover_border: .Some(p.border_focus)
+        border_w: 1.0
+        radius: 7.0
+        pad: ui.Insets.xy(m.row_pad_x, m.row_pad_y)
+    })
+    let theme_row_active_st = v.style(ui.Style {
+        bg: .Some(p.row_selected)
+        hover_bg: .Some(p.row_hover)
+        border: .Some(p.border_focus)
+        border_w: 1.0
+        radius: 7.0
+        pad: ui.Insets.xy(m.row_pad_x, m.row_pad_y)
+    })
+
+    v.col("theme_modal_scrim", ui.Box { style: scrim_st, w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| {
+        v.col("theme_modal_card", ui.Box { style: card_st, w: .Fixed { pt: 560.0 }, h: .Hug, gap: m.gap * 2.0 }, |mut v| {
+            v.row("theme_modal_header", ui.Box { w: .Fill, h: .Hug, gap: m.gap, align: .Center }, |mut v| {
+                v.text("theme_modal_title", "Theme", title_st)
+                v.spacer("theme_modal_grow", .Fill, .Fixed { pt: 1.0 })
+                v.button_styled("theme_modal_close", "Close", idle_btn, .CloseModal)
+            })
+
+            let themes = blithub.theme.all_themes()
+            for tix in 0..themes.len() {
+                let tid = themes[tix]
+                let tp = blithub.theme.palette(tid)
+                let active = tid == s.theme
+                let row_st = if active { theme_row_active_st } else { theme_row_st }
+                v.row("theme_row_${tix}", ui.Box { style: row_st, w: .Fill, h: .Hug, gap: m.gap * 1.5, align: .Center }, |mut v| {
+                    v.on_click(.SelectTheme { theme: tid })
+                    v.row("swatches_${tix}", ui.Box { w: .Hug, h: .Hug, gap: 3.0, align: .Center }, |mut v| {
+                        v.rect("sw_bg_${tix}", ui.Box { style: v.style(ui.Style { bg: .Some(tp.bg), border: .Some(tp.border), border_w: 1.0, radius: 4.0 }), w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 22.0 } })
+                        v.rect("sw_surface_${tix}", ui.Box { style: v.style(ui.Style { bg: .Some(tp.surface), border: .Some(tp.border), border_w: 1.0, radius: 4.0 }), w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 22.0 } })
+                        v.rect("sw_accent_${tix}", ui.Box { style: v.style(ui.Style { bg: .Some(tp.accent), radius: 4.0 }), w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 22.0 } })
+                        v.rect("sw_ok_${tix}", ui.Box { style: v.style(ui.Style { bg: .Some(tp.ok), radius: 4.0 }), w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 22.0 } })
+                        v.rect("sw_text_${tix}", ui.Box { style: v.style(ui.Style { bg: .Some(tp.text), radius: 4.0 }), w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 22.0 } })
+                    })
+                    v.col("theme_labels_${tix}", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }, |mut v| {
+                        v.text("theme_name_${tix}", blithub.theme.theme_label(tid), name_st)
+                        v.text("theme_slug_${tix}", blithub.theme.theme_slug(tid), meta_st)
+                    })
+                    if active { pill(mut v, "theme_active_${tix}", "Active", tp.accent, p) }
+                })
+            }
+
+            v.row("density_row", ui.Box { w: .Fill, h: .Hug, gap: m.gap, align: .Center }, |mut v| {
+                v.text("density_label", "Density", name_st)
+                v.spacer("density_grow", .Fill, .Fixed { pt: 1.0 })
+                let is_compact = s.density == blithub.model.Density.Compact
+                let compact_msg: blithub.state.Msg = if is_compact { .Noop } else { .ToggleDensity }
+                let comfortable_msg: blithub.state.Msg = if is_compact { .ToggleDensity } else { .Noop }
+                let compact_st = if is_compact { active_btn } else { idle_btn }
+                let comfortable_st = if is_compact { idle_btn } else { active_btn }
+                v.button_styled("density_compact", "Compact", compact_st, compact_msg)
+                v.button_styled("density_comfortable", "Comfortable", comfortable_st, comfortable_msg)
+            })
+        })
+    })
+}
+
+priv fn toggle_row(
+    mut v: ui.View<blithub.state.Msg>,
+    key: str,
+    label: str,
+    checked: bool,
+    msg: blithub.state.Msg,
+    p: blithub.theme.Palette,
+    m: blithub.theme.DensityMetrics,
+) {
+    let bg = if checked { p.row_selected } else { p.surface }
+    let row_st = v.style(ui.Style {
+        bg: .Some(bg)
+        hover_bg: .Some(p.row_hover)
+        pressed_bg: .Some(p.row_selected)
+        border: .Some(p.border)
+        border_w: 1.0
+        radius: 6.0
+        pad: ui.Insets.xy(m.row_pad_x, m.row_pad_y)
+    })
+    let label_st = v.style(text_style(p, m.font_body, ui.FACE_MEDIUM, p.text))
+    let pill_msg = if checked { "On" } else { "Off" }
+    let pill_tone = if checked { p.ok } else { p.text_subtle }
+    v.row(key, ui.Box { style: row_st, w: .Fill, h: .Hug, gap: m.gap, align: .Center }, |mut v| {
+        v.on_click(msg.clone())
+        v.text("label", label, label_st)
+        v.spacer("grow", .Fill, .Fixed { pt: 1.0 })
+        pill(mut v, "state", pill_msg, pill_tone, p)
+    })
+}
+
+priv fn draw_poll_modal(
+    mut v: ui.View<blithub.state.Msg>,
+    s: blithub.state.State,
+    p: blithub.theme.Palette,
+    m: blithub.theme.DensityMetrics,
+    kt: ui.tokens.Theme,
+) {
+    let scrim_st = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(p.scrim) })
+    let card_st = v.style(blithub.theme.modal_card_style(p, m))
+    let title_st = v.style(text_style(p, m.font_title + 2.0, ui.FACE_BOLD, p.text))
+    let section_st = v.style(text_style(p, m.font_title, ui.FACE_SEMIBOLD, p.text_muted))
+    let body_st = v.style(text_style(p, m.font_body, ui.FACE_REGULAR, p.text))
+    let meta_st = v.style(text_style(p, m.font_meta, ui.FACE_REGULAR, p.text_muted))
+    let idle_btn = v.style(small_button_style(p, m, false))
+    let active_btn = v.style(small_button_style(p, m, true))
+
+    let current = blithub.model.preset_for_secs(s.poll_cfg.enabled, s.poll_cfg.interval_secs)
+    v.col("poll_modal_scrim", ui.Box { style: scrim_st, w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| {
+        v.col("poll_modal_card", ui.Box { style: card_st, w: .Fixed { pt: 560.0 }, h: .Hug, gap: m.gap * 1.5 }, |mut v| {
+            v.row("poll_modal_header", ui.Box { w: .Fill, h: .Hug, gap: m.gap, align: .Center }, |mut v| {
+                v.text("poll_modal_title", "Polling & Quota", title_st)
+                v.spacer("poll_modal_grow", .Fill, .Fixed { pt: 1.0 })
+                v.button_styled("poll_modal_close", "Close", idle_btn, .CloseModal)
+            })
+
+            v.text("poll_interval_label", "Refresh interval", section_st)
+            v.row("poll_presets", ui.Box { w: .Fill, h: .Hug, gap: m.gap, align: .Center }, |mut v| {
+                let off_st = if current == blithub.model.PollPreset.Off { active_btn } else { idle_btn }
+                let s15 = if current == blithub.model.PollPreset.Sec15 { active_btn } else { idle_btn }
+                let s30 = if current == blithub.model.PollPreset.Sec30 { active_btn } else { idle_btn }
+                let s60 = if current == blithub.model.PollPreset.Sec60 { active_btn } else { idle_btn }
+                let s120 = if current == blithub.model.PollPreset.Sec120 { active_btn } else { idle_btn }
+                let s300 = if current == blithub.model.PollPreset.Sec300 { active_btn } else { idle_btn }
+                v.button_styled("poll_preset_off", "Off", off_st, .SetPollPreset { preset: .Off })
+                v.button_styled("poll_preset_15", "15s", s15, .SetPollPreset { preset: .Sec15 })
+                v.button_styled("poll_preset_30", "30s", s30, .SetPollPreset { preset: .Sec30 })
+                v.button_styled("poll_preset_60", "60s", s60, .SetPollPreset { preset: .Sec60 })
+                v.button_styled("poll_preset_120", "120s", s120, .SetPollPreset { preset: .Sec120 })
+                v.button_styled("poll_preset_300", "300s", s300, .SetPollPreset { preset: .Sec300 })
+            })
+
+            v.row("poll_custom_row", ui.Box { w: .Fill, h: .Hug, gap: m.gap, align: .Center }, |mut v| {
+                v.text("poll_custom_label", "Custom seconds", body_st)
+                v.col("poll_custom_wrap", ui.Box { w: .Fixed { pt: 150.0 }, h: .Hug }, |mut v| {
+                    ui.kit.field(mut v, "poll_custom_field", "Seconds", s.poll_custom_input, kt, |move change| .PollCustomChanged { change })
+                })
+                v.button_styled("poll_custom_apply", "Apply", active_btn, .ApplyCustomPoll)
+            })
+
+            toggle_row(mut v, "pause_unfocused_toggle", "Pause when unfocused", s.poll_cfg.pause_when_unfocused, .TogglePauseUnfocused, p, m)
+            toggle_row(mut v, "adaptive_backoff_toggle", "Adaptive rate-limit backoff", s.poll_cfg.adaptive_backoff, .ToggleAdaptiveBackoff, p, m)
+
+            v.text("poll_quota_label", "Rate limit budget", section_st)
+            let pct = blithub.model.rate_limit_pct(s.rate_limit)
+            let backoff = blithub.model.compute_backoff(s.rate_limit, s.poll_cfg.adaptive_backoff)
+            let eff = blithub.model.effective_poll_secs(s.poll_cfg, s.rate_limit)
+            let reset_text = if std.text.trim(s.rate_limit.reset_at).len() > 0 { s.rate_limit.reset_at.clone() } else { "unknown" }
+            let quota_box_st = v.style(ui.Style {
+                bg: .Some(p.surface_sunken)
+                border: .Some(p.border)
+                border_w: 1.0
+                radius: 7.0
+                pad: ui.Insets.all(m.gap * 1.5)
+            })
+            let bar_bg_st = v.style(ui.Style { bg: .Some(p.surface_raised), border: .Some(p.border), border_w: 1.0, radius: 4.0 })
+            let bar_col = if pct < 10u64 { p.danger } else if pct < 20u64 { p.warn } else { p.ok }
+            let bar_fill_st = v.style(ui.Style { bg: .Some(bar_col), radius: 4.0 })
+            let bar_w = 480.0 * (pct.to_f32() / 100.0)
+            v.col("poll_quota_box", ui.Box { style: quota_box_st, w: .Fill, h: .Hug, gap: m.gap }, |mut v| {
+                v.text("quota_remaining", "Remaining: ${s.rate_limit.remaining} / ${s.rate_limit.limit} · ${pct}%", body_st)
+                v.stack("quota_bar", ui.Box { w: .Fill, h: .Fixed { pt: 8.0 } }, |mut v| {
+                    v.rect("quota_bar_bg", ui.Box { style: bar_bg_st, w: .Fill, h: .Fill })
+                    v.row("quota_bar_row", ui.Box { w: .Fill, h: .Fill }, |mut v| {
+                        v.rect("quota_bar_fill", ui.Box { style: bar_fill_st, w: .Fixed { pt: bar_w }, h: .Fill })
+                    })
+                })
+                v.text("quota_used", "Used: ${s.rate_limit.used} · Last cost: ${s.rate_limit.cost}pt", meta_st)
+                v.text("quota_reset", "Resets: ${reset_text}", meta_st)
+                v.text("quota_backoff", "Backoff: ${backoff_label(backoff)} · ${if eff > 0u64 { "${eff}s" } else { "paused/manual" }}", meta_st)
+                v.text("quota_next", if eff > 0u64 { "Next refresh: ${s.seconds_until_poll}s" } else { "Polling is off or paused" }, meta_st)
+            })
+        })
+    })
+}
+
+priv fn draw_modal_if_any(
+    mut v: ui.View<blithub.state.Msg>,
+    s: blithub.state.State,
+    p: blithub.theme.Palette,
+    m: blithub.theme.DensityMetrics,
+    kt: ui.tokens.Theme,
+) {
+    if s.active_modal is .ThemePicker {
+        draw_theme_modal(mut v, s, p, m, kt)
+    } else if s.active_modal is .PollSettings {
+        draw_poll_modal(mut v, s, p, m, kt)
+    }
+}
+
+priv fn draw_main(s: blithub.state.State, mut v: ui.View<blithub.state.Msg>) {
+    let p = blithub.theme.palette(s.theme)
+    let m = blithub.theme.metrics(s.density)
+    let kt = blithub.theme.kit_theme(s.theme)
+    let root_st = v.style(ui.Style {
+        bg: .Some(p.bg)
+        color: .Some(p.text)
+        font: ui.Font.sized(m.font_body, ui.FACE_REGULAR)
+    })
+    let esc_msg: blithub.state.Msg = if s.active_modal is .None {
+        if s.selected is .None { .Noop } else { .CloseDetail }
+    } else {
+        .CloseModal
+    }
+
+    v.stack("root", ui.Box { style: root_st, w: .Fill, h: .Fill }, |mut v| {
+        v.key(ui.KeyIn.Char { ch: 114u32 }, ui.Mods { cmd: true }, .RefreshNow)
+        v.key(ui.KeyIn.Char { ch: 49u32 }, ui.Mods { cmd: true }, .TogglePanel { panel: .Issues })
+        v.key(ui.KeyIn.Char { ch: 50u32 }, ui.Mods { cmd: true }, .TogglePanel { panel: .Prs })
+        v.key(ui.KeyIn.Char { ch: 51u32 }, ui.Mods { cmd: true }, .TogglePanel { panel: .Projects })
+        v.key(ui.KeyIn.Char { ch: 116u32 }, ui.Mods { cmd: true }, .CycleTheme)
+        v.key(ui.KeyIn.Char { ch: 112u32 }, ui.Mods { cmd: true }, .OpenModal { modal: .PollSettings })
+        v.key(ui.KeyIn.Escape, ui.Mods {}, esc_msg)
+        v.col("main_content", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }, |mut v| {
+            draw_toolbar(mut v, s, p, m, kt)
+            draw_workspace(mut v, s, p, m, kt)
+            draw_status_bar(mut v, s, p, m)
+        })
+        draw_modal_if_any(mut v, s, p, m, kt)
+    })
+}
+
+priv fn draw_dock_header(
+    mut v: ui.View<blithub.state.Msg>,
+    s: blithub.state.State,
+    p: blithub.theme.Palette,
+    m: blithub.theme.DensityMetrics,
+    kt: ui.tokens.Theme,
+    title: str,
+    count_text: str,
+    panel: blithub.model.PanelKind,
+) {
+    let bar_st = v.style(blithub.theme.toolbar_style(p, m))
+    let title_st = v.style(text_style(p, m.font_title + 1.0, ui.FACE_SEMIBOLD, p.text))
+    let meta_st = v.style(text_style(p, m.font_meta, ui.FACE_REGULAR, p.text_muted))
+    let idle_btn = v.style(small_button_style(p, m, false))
+    v.row("dock_header", ui.Box { style: bar_st, w: .Fill, h: .Fixed { pt: m.toolbar_h }, gap: m.gap + 2.0, align: .Center }, |mut v| {
+        v.button_styled("dock_back", "↙ Dock Back", idle_btn, .DockPanel { panel })
+        v.text("dock_title", title, title_st)
+        v.text("dock_count", count_text, meta_st)
+        v.row("dock_search_wrap", ui.Box { w: .Fixed { pt: 190.0 }, h: .Hug }, |mut v| {
+            ui.kit.field(mut v, "dock_search_field", "Search", s.search_input, kt, |move change| .SearchInputChanged { change })
+        })
+        if s.search_input.value.len() > 0 {
+            v.button_styled("dock_clear_search", "Clear", idle_btn, .ClearSearch)
+        }
+        v.spacer("dock_header_grow", .Fill, .Fixed { pt: 1.0 })
+    })
+}
+
+priv fn standalone_root_style(mut v: ui.View<blithub.state.Msg>, p: blithub.theme.Palette, m: blithub.theme.DensityMetrics) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(p.bg)
+        color: .Some(p.text)
+        font: ui.Font.sized(m.font_body, ui.FACE_REGULAR)
+    })
+}
+
+priv fn draw_standalone_issues(s: blithub.state.State, mut v: ui.View<blithub.state.Msg>) {
+    let p = blithub.theme.palette(s.theme)
+    let m = blithub.theme.metrics(s.density)
+    let kt = blithub.theme.kit_theme(s.theme)
+    let root_st = standalone_root_style(mut v, p, m)
+    v.col("standalone_issues", ui.Box { style: root_st, w: .Fill, h: .Fill, gap: m.gap * 1.5, pad: ui.Insets.all(m.gap * 2.0) }, |mut v| {
+        draw_dock_header(mut v, s, p, m, kt, "Issues", "${s.issues.len()} items", .Issues)
+        draw_issue_filters(mut v, s, p, m)
+        draw_issue_list(mut v, s, p, m)
+    })
+}
+
+priv fn draw_standalone_prs(s: blithub.state.State, mut v: ui.View<blithub.state.Msg>) {
+    let p = blithub.theme.palette(s.theme)
+    let m = blithub.theme.metrics(s.density)
+    let kt = blithub.theme.kit_theme(s.theme)
+    let root_st = standalone_root_style(mut v, p, m)
+    v.col("standalone_prs", ui.Box { style: root_st, w: .Fill, h: .Fill, gap: m.gap * 1.5, pad: ui.Insets.all(m.gap * 2.0) }, |mut v| {
+        draw_dock_header(mut v, s, p, m, kt, "Pull Requests", "${s.prs.len()} items", .Prs)
+        draw_pr_filters(mut v, s, p, m)
+        draw_pr_list(mut v, s, p, m)
+    })
+}
+
+priv fn draw_standalone_projects(s: blithub.state.State, mut v: ui.View<blithub.state.Msg>) {
+    let p = blithub.theme.palette(s.theme)
+    let m = blithub.theme.metrics(s.density)
+    let kt = blithub.theme.kit_theme(s.theme)
+    let root_st = standalone_root_style(mut v, p, m)
+    v.col("standalone_projects", ui.Box { style: root_st, w: .Fill, h: .Fill, gap: m.gap * 1.5, pad: ui.Insets.all(m.gap * 2.0) }, |mut v| {
+        draw_dock_header(mut v, s, p, m, kt, "Projects", "${s.project_items.len()} items", .Projects)
+        draw_project_selector(mut v, s, p, m)
+        draw_project_item_list(mut v, s, p, m)
+    })
+}
+
+priv fn draw_standalone_detail(s: blithub.state.State, mut v: ui.View<blithub.state.Msg>) {
+    let p = blithub.theme.palette(s.theme)
+    let m = blithub.theme.metrics(s.density)
+    let root_st = standalone_root_style(mut v, p, m)
+    let header_st = v.style(blithub.theme.toolbar_style(p, m))
+    let title_st = v.style(text_style(p, m.font_title + 1.0, ui.FACE_SEMIBOLD, p.text))
+    let idle_btn = v.style(small_button_style(p, m, false))
+    let active_btn = v.style(small_button_style(p, m, true))
+    let url = selected_url(s)
+    v.col("standalone_detail", ui.Box { style: root_st, w: .Fill, h: .Fill, gap: m.gap * 1.5, pad: ui.Insets.all(m.gap * 2.0) }, |mut v| {
+        v.row("detail_dock_header", ui.Box { style: header_st, w: .Fill, h: .Fixed { pt: m.toolbar_h }, gap: m.gap + 2.0, align: .Center }, |mut v| {
+            v.button_styled("detail_dock_back", "↙ Dock Back", idle_btn, .DockDetail)
+            v.text("detail_dock_title", "Detail", title_st)
+            v.spacer("detail_dock_grow", .Fill, .Fixed { pt: 1.0 })
+            if url.len() > 0 {
+                v.button_styled("detail_open_browser", "Open in Browser", active_btn, .OpenExternalUrl { url: url.clone() })
+            }
+            v.button_styled("detail_close_win", "Close", idle_btn, .CloseDetail)
+        })
+        draw_detail_body(mut v, s, p, m)
+    })
+}
+
+pub fn draw_window(wid: blithub.state.WinId, s: blithub.state.State, mut v: ui.View<blithub.state.Msg>) {
+    match wid {
+        .Main => draw_main(s, mut v),
+        .Issues => draw_standalone_issues(s, mut v),
+        .Prs => draw_standalone_prs(s, mut v),
+        .Projects => draw_standalone_projects(s, mut v),
+        .Detail => draw_standalone_detail(s, mut v),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Headless UI test
+// ---------------------------------------------------------------------------
+
+priv struct PanelTestApp {
+    wid: blithub.state.WinId
+    state: blithub.state.State
+}
+
+priv fn panel_test_draw(app: PanelTestApp, mut v: ui.View<blithub.state.Msg>) {
+    draw_window(app.wid, app.state, mut v)
+}
+
+test "WinId.Main draws headless without panicking" {
+    let cfg = blithub.model.AppConfig {}
+    let cli = blithub.config.CliArgs {}
+    let state = blithub.state.init_state(cfg, cli, "/tmp/blithub-test-config.json")
+    let app = PanelTestApp { wid: .Main, state }
+    let w = ui.Scene.open<blithub.state.Msg>(64u64, 1500.0, 900.0)
+    let sh = ui.FakeShell {}
+    let kind = w.step_with(app, mut sh, ui.OutlineText {}, panel_test_draw)
+    assert !(kind is ui.engine.FrameKind.Idle)
+    assert w.node_count() > 0u64
+}
+
+priv fn sample_state() -> blithub.state.State {
+    let cfg = blithub.model.AppConfig {}
+    let cli = blithub.config.CliArgs {}
+    let s = blithub.state.init_state(cfg, cli, "/tmp/blithub-test-config.json")
+    s.repo = .Some(blithub.model.RepoRef { owner: "acme", name: "widgets" })
+    s.repo_input.set("acme/widgets")
+    s.viewer_login = "alice"
+    s.is_org = true
+    s.rate_limit = blithub.model.RateLimitInfo {
+        limit: 5000u64
+        remaining: 4866u64
+        used: 134u64
+        cost: 2u64
+        reset_at: "2026-01-01T00:15:00Z"
+        known: true
+    }
+    s.prs.push(blithub.model.PrItem {
+        number: 7u64
+        title: "Fix login redirect"
+        state: "OPEN"
+        is_draft: false
+        url: "https://example.com/acme/widgets/pull/7"
+        author: "alice"
+        updated_at: "2026-01-01T00:00:00Z"
+        head_ref: "fix-login"
+        base_ref: "main"
+        mergeable: "MERGEABLE"
+        ci_state: "SUCCESS"
+        additions: 12u64
+        deletions: 3u64
+        changed_files: 2u64
+        comment_count: 1u64
+        review_requests: ["bob"]
+        labels: [blithub.model.Label { name: "bug", color: "#ff5555" }]
+    })
+    s.prs.push(blithub.model.PrItem {
+        number: 8u64
+        title: "Draft experimental widget"
+        state: "OPEN"
+        is_draft: true
+        url: "https://example.com/acme/widgets/pull/8"
+        author: "bob"
+        updated_at: "2026-01-01T00:00:00Z"
+        head_ref: "widget"
+        base_ref: "main"
+        mergeable: "UNKNOWN"
+        ci_state: "PENDING"
+        additions: 100u64
+        deletions: 1u64
+        changed_files: 9u64
+        comment_count: 0u64
+        review_requests: []
+        labels: []
+    })
+    s.issues.push(blithub.model.IssueItem {
+        number: 12u64
+        title: "Crash on empty repo"
+        state: "OPEN"
+        state_reason: ""
+        url: "https://example.com/acme/widgets/issues/12"
+        author: "carol"
+        updated_at: "2026-01-01T00:00:00Z"
+        comment_count: 2u64
+        assignees: ["alice"]
+        labels: [blithub.model.Label { name: "crash", color: "#ffaa00" }]
+    })
+    s.projects.push(blithub.model.ProjectMeta {
+        id: "PVT_1"
+        number: 3u64
+        title: "Roadmap"
+        url: "https://example.com/acme/widgets/projects/3"
+        closed: false
+        item_count: 1u64
+        field_count: 2u64
+    })
+    s.selected_project_number = 3u64
+    s.project_items.push(blithub.model.ProjectItem {
+        id: "PVTI_1"
+        item_type: "Issue"
+        title: "Crash on empty repo"
+        state: "OPEN"
+        number: 12u64
+        repo: "acme/widgets"
+        url: "https://example.com/acme/widgets/issues/12"
+        status: "In Progress"
+        fields: [blithub.model.ProjectFieldVal { field_name: "Sprint", value: "1" }]
+    })
+    s.pr_detail = .Some(blithub.model.PrDetail {
+        number: 7u64
+        body: "Fixes the redirect loop on login."
+        merge_state_status: "CLEAN"
+        review_decision: "APPROVED"
+        assignees: ["alice"]
+        checks: [blithub.model.CheckItem { name: "CI", status: "COMPLETED", conclusion: "SUCCESS", url: "" }]
+        comments: [blithub.model.CommentItem { author: "bob", body: "Looks good!", created_at: "2026-01-01" }]
+        loaded: true
+    })
+    s.issue_detail = .Some(blithub.model.IssueDetail {
+        number: 12u64
+        body: "Steps to reproduce..."
+        milestone: "v1"
+        comments: [blithub.model.CommentItem { author: "carol", body: "Still reproducing", created_at: "2026-01-01" }]
+        loaded: true
+    })
+    s
+}
+
+priv fn headless_step(wid: blithub.state.WinId, state: blithub.state.State) -> u64 {
+    let app = PanelTestApp { wid, state: state.clone() }
+    let w = ui.Scene.open<blithub.state.Msg>(4096u64, 1400.0, 900.0)
+    let sh = ui.FakeShell {}
+    let kind = w.step_with(app, mut sh, ui.OutlineText {}, panel_test_draw)
+    if kind is ui.engine.FrameKind.Idle { return 0u64 }
+    w.node_count()
+}
+
+priv fn require_storable<T: std.Storable>(move value: T) -> T {
+    value
+}
+
+test "state and msg satisfy Storable and Clone bounds" {
+    let state = sample_state()
+    let state2 = require_storable(move state)
+    assert state2.repo_input.value == "acme/widgets"
+
+    let msg: blithub.state.Msg = .Noop
+    let msg2 = require_storable(move msg)
+    let msg3 = msg2.clone()
+    assert msg3 is .Noop
+
+    let wid = blithub.state.WinId.Main
+    let wid2 = wid
+    assert wid2 == wid
+}
+
+test "all windows, modals, themes, and selections draw headless" {
+    let main_default = blithub.state.init_state(blithub.model.AppConfig {}, blithub.config.CliArgs {}, "/tmp/blithub-test-config.json")
+    assert headless_step(.Main, main_default) > 0u64
+
+    let s = sample_state()
+    s.selected = .Pr { number: 7u64 }
+    assert headless_step(.Main, s) > 0u64
+
+    let s = sample_state()
+    s.selected = .Issue { number: 12u64 }
+    assert headless_step(.Main, s) > 0u64
+
+    let s = sample_state()
+    s.selected = .ProjectItem { index: 0u64 }
+    assert headless_step(.Main, s) > 0u64
+
+    let s = sample_state()
+    s.active_modal = .ThemePicker
+    assert headless_step(.Main, s) > 0u64
+
+    let s = sample_state()
+    s.active_modal = .PollSettings
+    assert headless_step(.Main, s) > 0u64
+
+    let s = sample_state()
+    assert headless_step(.Issues, s) > 0u64
+
+    let s = sample_state()
+    assert headless_step(.Prs, s) > 0u64
+
+    let s = sample_state()
+    assert headless_step(.Projects, s) > 0u64
+
+    let s = sample_state()
+    s.selected = .Pr { number: 7u64 }
+    assert headless_step(.Detail, s) > 0u64
+
+    let themes = blithub.theme.all_themes()
+    for i in 0..themes.len() {
+        let s = sample_state()
+        s.theme = themes[i]
+        if i % 2u64 == 0u64 { s.density = .Comfortable }
+        s.selected = .Pr { number: 7u64 }
+        assert headless_step(.Main, s) > 0u64
+    }
+}

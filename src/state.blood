@@ -1,0 +1,600 @@
+namespace blithub.state
+
+@derive(Copy, Eq)
+pub enum WinId { Main, Issues, Prs, Projects, Detail }
+
+@derive(Copy, Eq)
+pub enum SelectedItem {
+    None
+    Pr { number: u64 }
+    Issue { number: u64 }
+    ProjectItem { index: u64 }
+}
+
+@derive(Copy, Eq)
+pub enum ActiveModal { None, ThemePicker, PollSettings }
+
+pub enum StateAction {
+    None
+    RefreshDashboard
+    LoadPrDetail { number: u64 }
+    LoadIssueDetail { number: u64 }
+    LoadProjectItems { project_number: u64 }
+    SyncPollConfig
+    SaveConfig
+    OpenUrl { url: str }
+}
+
+pub enum Msg {
+    Noop
+    DrainEvents
+    Tick
+    RefreshNow
+    Quit
+    RepoInputChanged { change: ui.FieldChange }
+    SubmitRepo
+    SearchInputChanged { change: ui.FieldChange }
+    ClearSearch
+    PollCustomChanged { change: ui.FieldChange }
+    ApplyCustomPoll
+    TogglePanel { panel: blithub.model.PanelKind }
+    PopOutPanel { panel: blithub.model.PanelKind }
+    DockPanel { panel: blithub.model.PanelKind }
+    PopOutDetail
+    DockDetail
+    CloseDetail
+    SetPrState { filter: blithub.model.StateFilter }
+    SetIssueState { filter: blithub.model.StateFilter }
+    SetPrPreset { preset: blithub.model.PrPreset }
+    SelectPr { number: u64 }
+    SelectIssue { number: u64 }
+    SelectProject { number: u64 }
+    SelectProjectItem { index: u64 }
+    DragSplitLeft { dx: f32 }
+    DragSplitMid { dx: f32 }
+    OpenModal { modal: ActiveModal }
+    CloseModal
+    SelectTheme { theme: blithub.theme.ThemeId }
+    CycleTheme
+    ToggleDensity
+    SetPollPreset { preset: blithub.model.PollPreset }
+    TogglePauseUnfocused
+    ToggleAdaptiveBackoff
+    OpenExternalUrl { url: str }
+}
+
+pub struct State {
+    pub repo: Option<blithub.model.RepoRef> = .None
+    pub is_org: bool = false
+    pub viewer_login: str = ""
+    pub repo_input: ui.TextField = ui.TextField {}
+    pub search_input: ui.TextField = ui.TextField {}
+    pub poll_custom_input: ui.TextField = ui.TextField {}
+    pub theme: blithub.theme.ThemeId = .ObsidianMint
+    pub density: blithub.model.Density = .Compact
+    pub poll_cfg: blithub.model.PollConfig = blithub.model.PollConfig {}
+    pub rate_limit: blithub.model.RateLimitInfo = blithub.model.RateLimitInfo {}
+    pub prs: Vec<blithub.model.PrItem> = []
+    pub issues: Vec<blithub.model.IssueItem> = []
+    pub projects: Vec<blithub.model.ProjectMeta> = []
+    pub selected_project_number: u64 = 0
+    pub project_items: Vec<blithub.model.ProjectItem> = []
+    pub pr_state: blithub.model.StateFilter = .Open
+    pub issue_state: blithub.model.StateFilter = .Open
+    pub pr_preset: blithub.model.PrPreset = .All
+    pub show_issues: bool = true
+    pub show_prs: bool = true
+    pub show_projects: bool = true
+    pub popped_issues: bool = false
+    pub popped_prs: bool = false
+    pub popped_projects: bool = false
+    pub popped_detail: bool = false
+    pub split_left: f32 = 0.33
+    pub split_mid: f32 = 0.34
+    pub selected: SelectedItem = .None
+    pub pr_detail: Option<blithub.model.PrDetail> = .None
+    pub issue_detail: Option<blithub.model.IssueDetail> = .None
+    pub loading_dashboard: bool = false
+    pub loading_detail: bool = false
+    pub last_error: str = ""
+    pub warning: str = ""
+    pub seconds_until_poll: u64 = 30
+    pub active_modal: ActiveModal = .None
+    pub window_focused: bool = true
+    pub config_path: str = ""
+}
+
+pub fn clamp_split(x: f32) -> f32 {
+    if !std.f32.is_finite(x) { return 0.33 }
+    if x < 0.15 { 0.15 }
+    else if x > 0.70 { 0.70 }
+    else { x }
+}
+
+priv fn parse_u64_opt(raw: str) -> Option<u64> {
+    let t = std.text.trim(raw)
+    if t.len() == 0 { return .None }
+    try {
+        .Some(std.text.parse_u64(t)?)
+    } catch {
+        std.Malformed { .. } => .None,
+        std.Overflow { .. } => .None,
+    }
+}
+
+pub fn init_state(cfg: blithub.model.AppConfig, cli: blithub.config.CliArgs, config_path: str) -> State {
+    let theme = if std.text.trim(cli.theme).len() > 0 {
+        blithub.theme.theme_from_slug(cli.theme)
+    } else {
+        blithub.theme.theme_from_slug(cfg.theme_name)
+    }
+    let density: blithub.model.Density = if std.text.trim(std.text.lower(cfg.density)) == "comfortable" {
+        blithub.model.Density.Comfortable
+    } else {
+        blithub.model.Density.Compact
+    }
+
+    let repo_raw = if std.text.trim(cli.repo).len() > 0 { cli.repo } else { cfg.repo }
+    let parsed_repo = blithub.model.parse_repo_ref(repo_raw)
+    let repo_key = match parsed_repo {
+        .Some(r) => "${r.owner}/${r.name}",
+        .None => std.text.trim(repo_raw),
+    }
+
+    let interval = if cfg.poll_interval_secs == 0 {
+        30u64
+    } else {
+        blithub.model.clamp_poll_secs(cfg.poll_interval_secs)
+    }
+    let poll_enabled = cfg.poll_enabled
+    let pause_when_unfocused = cfg.pause_when_unfocused
+    let adaptive_backoff = cfg.adaptive_backoff
+    if cli.poll_secs is .Some(v) {
+        if v == 0u64 {
+            poll_enabled = false
+        } else {
+            poll_enabled = true
+            interval = blithub.model.clamp_poll_secs(v)
+        }
+    }
+    let poll_cfg = blithub.model.PollConfig {
+        enabled: poll_enabled
+        interval_secs: interval
+        pause_when_unfocused
+        adaptive_backoff
+    }
+
+    let show_issues = cfg.show_issues
+    let show_prs = cfg.show_prs
+    let show_projects = cfg.show_projects
+    let popped_issues = false
+    let popped_prs = false
+    let popped_projects = false
+    let popped_detail = false
+    let popout = std.text.trim(std.text.lower(cli.popout_view))
+    if popout == "issues" { popped_issues = true; show_issues = true }
+    else if popout == "prs" { popped_prs = true; show_prs = true }
+    else if popout == "projects" { popped_projects = true; show_projects = true }
+    else if popout == "detail" { popped_detail = true }
+
+    let rate_limit = blithub.model.RateLimitInfo {}
+    let seconds_until_poll = blithub.model.effective_poll_secs(poll_cfg, rate_limit)
+
+    let repo_input = ui.TextField {}
+    repo_input.set(repo_key)
+    let search_input = ui.TextField {}
+    let poll_custom_input = ui.TextField {}
+    poll_custom_input.set("${interval}")
+
+    State {
+        repo: parsed_repo
+        is_org: false
+        viewer_login: ""
+        repo_input
+        search_input
+        poll_custom_input
+        theme
+        density
+        poll_cfg
+        rate_limit
+        prs: []
+        issues: []
+        projects: []
+        selected_project_number: 0u64
+        project_items: []
+        pr_state: .Open
+        issue_state: .Open
+        pr_preset: .All
+        show_issues
+        show_prs
+        show_projects
+        popped_issues
+        popped_prs
+        popped_projects
+        popped_detail
+        split_left: clamp_split(cfg.split_left)
+        split_mid: clamp_split(cfg.split_mid)
+        selected: .None
+        pr_detail: .None
+        issue_detail: .None
+        loading_dashboard: false
+        loading_detail: false
+        last_error: ""
+        warning: ""
+        seconds_until_poll
+        active_modal: .None
+        window_focused: true
+        config_path: config_path.clone()
+    }
+}
+
+pub fn to_app_config(s: State) -> blithub.model.AppConfig {
+    let repo_text = match s.repo {
+        .Some(r) => "${r.owner}/${r.name}",
+        .None => "",
+    }
+    let density_text = match s.density {
+        .Compact => "compact",
+        .Comfortable => "comfortable",
+    }
+    blithub.model.AppConfig {
+        repo: repo_text
+        theme_name: blithub.theme.theme_slug(s.theme)
+        density: density_text
+        poll_enabled: s.poll_cfg.enabled
+        poll_interval_secs: s.poll_cfg.interval_secs
+        pause_when_unfocused: s.poll_cfg.pause_when_unfocused
+        adaptive_backoff: s.poll_cfg.adaptive_backoff
+        show_issues: s.show_issues
+        show_prs: s.show_prs
+        show_projects: s.show_projects
+        split_left: s.split_left
+        split_mid: s.split_mid
+        recent_repos: []
+    }
+}
+
+pub fn apply_msg(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> StateAction {
+    match move msg {
+        .Noop => StateAction.None
+        .DrainEvents => StateAction.None
+        .Tick => {
+            let eff = blithub.model.effective_poll_secs(s.poll_cfg, s.rate_limit)
+            if eff == 0u64 {
+                s.seconds_until_poll = 0u64
+                StateAction.None
+            } else if !s.window_focused && s.poll_cfg.pause_when_unfocused {
+                StateAction.None
+            } else if s.seconds_until_poll > 1u64 {
+                s.seconds_until_poll -= 1u64
+                StateAction.None
+            } else {
+                s.seconds_until_poll = eff
+                s.loading_dashboard = true
+                StateAction.RefreshDashboard
+            }
+        }
+        .RefreshNow => {
+            let eff = blithub.model.effective_poll_secs(s.poll_cfg, s.rate_limit)
+            s.seconds_until_poll = eff
+            s.loading_dashboard = true
+            s.last_error = ""
+            StateAction.RefreshDashboard
+        }
+        .Quit => {
+            cmds.quit()
+            StateAction.None
+        }
+        .RepoInputChanged { change } => {
+            let _ = s.repo_input.apply_change(change)
+            StateAction.None
+        }
+        .SubmitRepo => {
+            let parsed = blithub.model.parse_repo_ref(s.repo_input.value)
+            match parsed {
+                .Some(r) => {
+                    let key = "${r.owner}/${r.name}"
+                    s.repo = .Some(r)
+                    s.repo_input.set(key)
+                    s.last_error = ""
+                    s.loading_dashboard = true
+                    s.selected = .None
+                    s.pr_detail = .None
+                    s.issue_detail = .None
+                    s.project_items.clear()
+                    s.seconds_until_poll = blithub.model.effective_poll_secs(s.poll_cfg, s.rate_limit)
+                    StateAction.RefreshDashboard
+                }
+                .None => {
+                    s.last_error = "Invalid repo (expected owner/name)"
+                    StateAction.None
+                }
+            }
+        }
+        .SearchInputChanged { change } => {
+            let _ = s.search_input.apply_change(change)
+            StateAction.None
+        }
+        .ClearSearch => {
+            s.search_input.set("")
+            StateAction.None
+        }
+        .PollCustomChanged { change } => {
+            let _ = s.poll_custom_input.apply_change(change)
+            StateAction.None
+        }
+        .ApplyCustomPoll => {
+            let raw = std.text.trim(s.poll_custom_input.value)
+            let parsed = parse_u64_opt(raw)
+            match parsed {
+                .Some(v) => {
+                    let clamped = blithub.model.clamp_poll_secs(v)
+                    if clamped == 0u64 {
+                        s.poll_cfg.enabled = false
+                    } else {
+                        s.poll_cfg.enabled = true
+                        s.poll_cfg.interval_secs = clamped
+                    }
+                    s.poll_custom_input.set("${clamped}")
+                    s.seconds_until_poll = blithub.model.effective_poll_secs(s.poll_cfg, s.rate_limit)
+                    StateAction.SyncPollConfig
+                }
+                .None => {
+                    s.last_error = "Invalid poll seconds"
+                    StateAction.None
+                }
+            }
+        }
+        .TogglePanel { panel } => {
+            match panel {
+                .Issues => s.show_issues = !s.show_issues,
+                .Prs => s.show_prs = !s.show_prs,
+                .Projects => s.show_projects = !s.show_projects,
+            }
+            StateAction.SaveConfig
+        }
+        .PopOutPanel { panel } => {
+            match panel {
+                .Issues => { s.popped_issues = true; s.show_issues = true }
+                .Prs => { s.popped_prs = true; s.show_prs = true }
+                .Projects => { s.popped_projects = true; s.show_projects = true }
+            }
+            StateAction.SaveConfig
+        }
+        .DockPanel { panel } => {
+            match panel {
+                .Issues => s.popped_issues = false,
+                .Prs => s.popped_prs = false,
+                .Projects => s.popped_projects = false,
+            }
+            StateAction.None
+        }
+        .PopOutDetail => {
+            s.popped_detail = true
+            StateAction.None
+        }
+        .DockDetail => {
+            s.popped_detail = false
+            StateAction.None
+        }
+        .CloseDetail => {
+            s.popped_detail = false
+            s.selected = .None
+            s.pr_detail = .None
+            s.issue_detail = .None
+            s.loading_detail = false
+            StateAction.None
+        }
+        .SetPrState { filter } => {
+            s.pr_state = filter
+            StateAction.None
+        }
+        .SetIssueState { filter } => {
+            s.issue_state = filter
+            StateAction.None
+        }
+        .SetPrPreset { preset } => {
+            s.pr_preset = preset
+            StateAction.None
+        }
+        .SelectPr { number } => {
+            s.selected = .Pr { number }
+            s.pr_detail = .None
+            s.issue_detail = .None
+            s.loading_detail = true
+            StateAction.LoadPrDetail { number }
+        }
+        .SelectIssue { number } => {
+            s.selected = .Issue { number }
+            s.issue_detail = .None
+            s.pr_detail = .None
+            s.loading_detail = true
+            StateAction.LoadIssueDetail { number }
+        }
+        .SelectProject { number } => {
+            s.selected_project_number = number
+            s.project_items.clear()
+            s.selected = .None
+            s.loading_detail = true
+            StateAction.LoadProjectItems { project_number: number }
+        }
+        .SelectProjectItem { index } => {
+            s.selected = .ProjectItem { index }
+            s.loading_detail = false
+            StateAction.None
+        }
+        .DragSplitLeft { dx } => {
+            s.split_left = clamp_split(s.split_left + dx)
+            StateAction.SaveConfig
+        }
+        .DragSplitMid { dx } => {
+            s.split_mid = clamp_split(s.split_mid + dx)
+            StateAction.SaveConfig
+        }
+        .OpenModal { modal } => {
+            s.active_modal = modal
+            StateAction.None
+        }
+        .CloseModal => {
+            s.active_modal = .None
+            StateAction.None
+        }
+        .SelectTheme { theme } => {
+            s.theme = theme
+            StateAction.SaveConfig
+        }
+        .CycleTheme => {
+            s.theme = blithub.theme.next_theme(s.theme)
+            StateAction.SaveConfig
+        }
+        .ToggleDensity => {
+            s.density = match s.density {
+                blithub.model.Density.Compact => blithub.model.Density.Comfortable,
+                blithub.model.Density.Comfortable => blithub.model.Density.Compact,
+            }
+            StateAction.SaveConfig
+        }
+        .SetPollPreset { preset } => {
+            match preset {
+                .Off => s.poll_cfg.enabled = false,
+                .Sec15 => { s.poll_cfg.enabled = true; s.poll_cfg.interval_secs = 15u64 }
+                .Sec30 => { s.poll_cfg.enabled = true; s.poll_cfg.interval_secs = 30u64 }
+                .Sec60 => { s.poll_cfg.enabled = true; s.poll_cfg.interval_secs = 60u64 }
+                .Sec120 => { s.poll_cfg.enabled = true; s.poll_cfg.interval_secs = 120u64 }
+                .Sec300 => { s.poll_cfg.enabled = true; s.poll_cfg.interval_secs = 300u64 }
+                .Custom => {
+                    s.poll_cfg.enabled = true
+                    if s.poll_cfg.interval_secs == 0u64 {
+                        s.poll_cfg.interval_secs = 30u64
+                    }
+                }
+            }
+            s.poll_custom_input.set("${s.poll_cfg.interval_secs}")
+            s.seconds_until_poll = blithub.model.effective_poll_secs(s.poll_cfg, s.rate_limit)
+            StateAction.SyncPollConfig
+        }
+        .TogglePauseUnfocused => {
+            s.poll_cfg.pause_when_unfocused = !s.poll_cfg.pause_when_unfocused
+            StateAction.SyncPollConfig
+        }
+        .ToggleAdaptiveBackoff => {
+            s.poll_cfg.adaptive_backoff = !s.poll_cfg.adaptive_backoff
+            s.seconds_until_poll = blithub.model.effective_poll_secs(s.poll_cfg, s.rate_limit)
+            StateAction.SyncPollConfig
+        }
+        .OpenExternalUrl { url } => {
+            let trimmed = std.text.trim(url)
+            if trimmed.len() == 0 {
+                StateAction.None
+            } else {
+                StateAction.OpenUrl { url: trimmed }
+            }
+        }
+    }
+}
+
+pub fn apply_dashboard(mut s: State, move payload: blithub.model.DashboardPayload) {
+    let prev_key = match s.repo {
+        .Some(r) => "${r.owner}/${r.name}",
+        .None => "",
+    }
+    let next_key = "${payload.repo.owner}/${payload.repo.name}"
+    s.repo = .Some(payload.repo)
+    if prev_key != next_key {
+        s.repo_input.set(next_key)
+    }
+    s.is_org = payload.is_org
+    s.prs = payload.prs
+    s.issues = payload.issues
+    s.projects = payload.projects
+    s.selected_project_number = payload.selected_project_number
+    s.project_items = payload.project_items
+    s.rate_limit = payload.rate_limit
+    s.warning = payload.warning
+    s.loading_dashboard = false
+    s.last_error = ""
+    s.seconds_until_poll = blithub.model.effective_poll_secs(s.poll_cfg, s.rate_limit)
+}
+
+priv fn pr_state_matches(pr: blithub.model.PrItem, filter: blithub.model.StateFilter) -> bool {
+    match filter {
+        .All => true,
+        .Open => std.text.lower(pr.state) == "open",
+        .Closed => std.text.lower(pr.state) != "open",
+    }
+}
+
+priv fn issue_state_matches(issue: blithub.model.IssueItem, filter: blithub.model.StateFilter) -> bool {
+    match filter {
+        .All => true,
+        .Open => std.text.lower(issue.state) == "open",
+        .Closed => std.text.lower(issue.state) != "open",
+    }
+}
+
+pub fn filtered_prs(s: State) -> Vec<blithub.model.PrItem> {
+    let out: Vec<blithub.model.PrItem> = []
+    let query = s.search_input.value
+    let me = std.text.trim(std.text.lower(s.viewer_login))
+    for pr in s.prs {
+        if !pr_state_matches(pr, s.pr_state) { continue }
+        match s.pr_preset {
+            .All => {}
+            .Mine => {
+                if me.len() > 0 && std.text.trim(std.text.lower(pr.author)) != me { continue }
+            }
+            .Drafts => {
+                if !pr.is_draft { continue }
+            }
+        }
+        let hay = "${pr.title} ${pr.author} ${pr.head_ref} ${pr.base_ref} #${pr.number}"
+        for lbl in pr.labels {
+            hay.push(" ")
+            hay.push(lbl.name)
+        }
+        if !blithub.model.matches_query(hay, query) { continue }
+        out.push(pr.clone())
+    }
+    out
+}
+
+pub fn filtered_issues(s: State) -> Vec<blithub.model.IssueItem> {
+    let out: Vec<blithub.model.IssueItem> = []
+    let query = s.search_input.value
+    for issue in s.issues {
+        if !issue_state_matches(issue, s.issue_state) { continue }
+        let hay = "${issue.title} ${issue.author} #${issue.number}"
+        for lbl in issue.labels {
+            hay.push(" ")
+            hay.push(lbl.name)
+        }
+        if !blithub.model.matches_query(hay, query) { continue }
+        out.push(issue.clone())
+    }
+    out
+}
+
+pub fn filtered_project_items(s: State) -> Vec<blithub.model.ProjectItem> {
+    let out: Vec<blithub.model.ProjectItem> = []
+    let query = s.search_input.value
+    for item in s.project_items {
+        let hay = "${item.title} ${item.status} ${item.repo} ${item.item_type} #${item.number}"
+        for fv in item.fields {
+            hay.push(" ")
+            hay.push(fv.field_name)
+            hay.push(" ")
+            hay.push(fv.value)
+        }
+        if !blithub.model.matches_query(hay, query) { continue }
+        out.push(item.clone())
+    }
+    out
+}
+
+pub fn docked_panel_count(s: State) -> u64 {
+    let n = 0u64
+    if s.show_issues && !s.popped_issues { n += 1u64 }
+    if s.show_prs && !s.popped_prs { n += 1u64 }
+    if s.show_projects && !s.popped_projects { n += 1u64 }
+    n
+}
