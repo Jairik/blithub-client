@@ -1,0 +1,276 @@
+namespace blithub.poller
+
+pub enum WorkerCmd {
+    FetchDashboard {
+        repo: blithub.model.RepoRef,
+        pr_state: blithub.model.StateFilter,
+        issue_state: blithub.model.StateFilter,
+        selected_project_number: u64,
+    }
+    FetchPrDetail { repo: blithub.model.RepoRef, number: u64 }
+    FetchIssueDetail { repo: blithub.model.RepoRef, number: u64 }
+    FetchProjectItems { owner: str, is_org: bool, project_number: u64 }
+    UpdatePollConfig { cfg: blithub.model.PollConfig }
+    SetFocused { focused: bool }
+    DetectDefaults
+    Stop
+}
+
+pub enum WorkerEvent {
+    PollStarted
+    RepoDetected { repo: blithub.model.RepoRef }
+    ViewerDetected { login: str }
+    DashboardLoaded { payload: blithub.model.DashboardPayload }
+    PrDetailLoaded { detail: blithub.model.PrDetail, rate_limit: Option<blithub.model.RateLimitInfo> }
+    IssueDetailLoaded { detail: blithub.model.IssueDetail, rate_limit: Option<blithub.model.RateLimitInfo> }
+    ProjectItemsLoaded { project_number: u64, items: Vec<blithub.model.ProjectItem>, rate_limit: Option<blithub.model.RateLimitInfo> }
+    FetchFailed { message: str, rate_limited: bool }
+}
+
+priv fn emit(ev_ch: std.sync.Channel<WorkerEvent>, move ev: WorkerEvent) {
+    match std.sync.Channel.send(ev_ch, move ev) {
+        .Ok(()) => ()
+        .Err(.Closed { .. }) => ()
+        .Err(.Full { .. }) => ()
+    }
+}
+
+priv fn copy_rate_limit(rl: blithub.model.RateLimitInfo) -> blithub.model.RateLimitInfo {
+    blithub.model.RateLimitInfo {
+        limit: rl.limit,
+        remaining: rl.remaining,
+        used: rl.used,
+        cost: rl.cost,
+        reset_at: rl.reset_at.clone(),
+        known: rl.known,
+    }
+}
+
+priv fn compute_next_ns(cfg: blithub.model.PollConfig, rl: blithub.model.RateLimitInfo, now_ns: u64) -> u64 {
+    let eff = blithub.model.effective_poll_secs(cfg, rl)
+    if eff == 0u64 {
+        0u64
+    } else {
+        now_ns + eff * 1_000_000_000u64
+    }
+}
+
+priv fn retry_wait_secs(cfg: blithub.model.PollConfig, rl: blithub.model.RateLimitInfo) -> u64 {
+    let eff = blithub.model.effective_poll_secs(cfg, rl)
+    if eff > 30u64 { eff } else { 30u64 }
+}
+
+priv fn run_fetch_dashboard(repo: blithub.model.RepoRef, pr_state: blithub.model.StateFilter, issue_state: blithub.model.StateFilter, selected_project_number: u64, ev_ch: std.sync.Channel<WorkerEvent>) -> Option<blithub.model.RateLimitInfo> needs { std.sys.Process, std.sys.Clock } {
+    emit(ev_ch, .PollStarted)
+    let res = try blithub.gh.fetch_dashboard(repo, pr_state, issue_state, selected_project_number)
+    match res {
+        .Ok(payload) => {
+            let saved = copy_rate_limit(payload.rate_limit)
+            emit(ev_ch, .DashboardLoaded { payload })
+            .Some(saved)
+        }
+        .Err(err) => {
+            let rate_limited = err.rate_limited
+            let message = err.message
+            emit(ev_ch, .FetchFailed { message, rate_limited })
+            .None
+        }
+    }
+}
+
+priv fn run_fetch_pr_detail(repo: blithub.model.RepoRef, number: u64, ev_ch: std.sync.Channel<WorkerEvent>) -> Option<blithub.model.RateLimitInfo> needs { std.sys.Process } {
+    let res = try blithub.gh.fetch_pr_detail(repo, number)
+    match res {
+        .Ok(pair) => {
+            let (detail, rate_limit) = pair
+            let saved: Option<blithub.model.RateLimitInfo> = if rate_limit is .Some(r) { .Some(copy_rate_limit(r)) } else { .None }
+            emit(ev_ch, .PrDetailLoaded { detail, rate_limit })
+            saved
+        }
+        .Err(err) => {
+            let rate_limited = err.rate_limited
+            let message = err.message
+            emit(ev_ch, .FetchFailed { message, rate_limited })
+            .None
+        }
+    }
+}
+
+priv fn run_fetch_issue_detail(repo: blithub.model.RepoRef, number: u64, ev_ch: std.sync.Channel<WorkerEvent>) -> Option<blithub.model.RateLimitInfo> needs { std.sys.Process } {
+    let res = try blithub.gh.fetch_issue_detail(repo, number)
+    match res {
+        .Ok(pair) => {
+            let (detail, rate_limit) = pair
+            let saved: Option<blithub.model.RateLimitInfo> = if rate_limit is .Some(r) { .Some(copy_rate_limit(r)) } else { .None }
+            emit(ev_ch, .IssueDetailLoaded { detail, rate_limit })
+            saved
+        }
+        .Err(err) => {
+            let rate_limited = err.rate_limited
+            let message = err.message
+            emit(ev_ch, .FetchFailed { message, rate_limited })
+            .None
+        }
+    }
+}
+
+priv fn run_fetch_project_items(owner: str, is_org: bool, project_number: u64, ev_ch: std.sync.Channel<WorkerEvent>) -> Option<blithub.model.RateLimitInfo> needs { std.sys.Process } {
+    let res = try blithub.gh.fetch_project_items(owner, is_org, project_number)
+    match res {
+        .Ok(pair) => {
+            let (items, rate_limit) = pair
+            let saved: Option<blithub.model.RateLimitInfo> = if rate_limit is .Some(r) { .Some(copy_rate_limit(r)) } else { .None }
+            emit(ev_ch, .ProjectItemsLoaded { project_number, items, rate_limit })
+            saved
+        }
+        .Err(err) => {
+            let rate_limited = err.rate_limited
+            let message = err.message
+            emit(ev_ch, .FetchFailed { message, rate_limited })
+            .None
+        }
+    }
+}
+
+pub fn run_worker(cmd_ch: std.sync.Channel<WorkerCmd>, ev_ch: std.sync.Channel<WorkerEvent>, initial_repo: Option<blithub.model.RepoRef>, initial_poll: blithub.model.PollConfig) needs { std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    let active_repo = initial_repo.clone()
+    let pr_state = blithub.model.StateFilter.Open
+    let issue_state = blithub.model.StateFilter.Open
+    let selected_project_number = 0u64
+    let poll_cfg = blithub.model.PollConfig {
+        enabled: initial_poll.enabled,
+        interval_secs: initial_poll.interval_secs,
+        pause_when_unfocused: initial_poll.pause_when_unfocused,
+        adaptive_backoff: initial_poll.adaptive_backoff,
+    }
+    let focused = true
+    let last_rate_limit = blithub.model.RateLimitInfo {}
+    let next_poll_ns = 0u64
+    let running = true
+
+    emit(ev_ch, .PollStarted)
+
+    while running {
+        match move std.sync.Channel.recv_timeout(cmd_ch, 200_000_000u64) {
+            .Ok(cmd) => {
+                let owned_cmd = cmd.clone()
+                match move owned_cmd {
+                    .FetchDashboard { repo, pr_state: new_pr_state, issue_state: new_issue_state, selected_project_number: new_selected } => {
+                        active_repo = .Some(repo.clone())
+                        pr_state = new_pr_state
+                        issue_state = new_issue_state
+                        selected_project_number = new_selected
+                        match run_fetch_dashboard(repo, new_pr_state, new_issue_state, new_selected, ev_ch) {
+                            .Some(rl) => {
+                                last_rate_limit = rl
+                                next_poll_ns = compute_next_ns(poll_cfg, last_rate_limit, std.perf.now_ns())
+                            }
+                            .None => {
+                                let wait = retry_wait_secs(poll_cfg, last_rate_limit)
+                                next_poll_ns = std.perf.now_ns() + wait * 1_000_000_000u64
+                            }
+                        }
+                    }
+                    .FetchPrDetail { repo, number } => {
+                        match run_fetch_pr_detail(repo, number, ev_ch) {
+                            .Some(rl) => { last_rate_limit = rl }
+                            .None => { }
+                        }
+                    }
+                    .FetchIssueDetail { repo, number } => {
+                        match run_fetch_issue_detail(repo, number, ev_ch) {
+                            .Some(rl) => { last_rate_limit = rl }
+                            .None => { }
+                        }
+                    }
+                    .FetchProjectItems { owner, is_org, project_number } => {
+                        selected_project_number = project_number
+                        match run_fetch_project_items(owner, is_org, project_number, ev_ch) {
+                            .Some(rl) => { last_rate_limit = rl }
+                            .None => { }
+                        }
+                    }
+                    .UpdatePollConfig { cfg } => {
+                        poll_cfg = cfg
+                        next_poll_ns = compute_next_ns(poll_cfg, last_rate_limit, std.perf.now_ns())
+                    }
+                    .SetFocused { focused: new_focused } => {
+                        let was_focused = focused
+                        focused = new_focused
+                        if !was_focused && focused {
+                            let eff = blithub.model.effective_poll_secs(poll_cfg, last_rate_limit)
+                            if poll_cfg.enabled && eff > 0u64 {
+                                next_poll_ns = 0u64
+                            }
+                        }
+                    }
+                    .DetectDefaults => {
+                        let login = blithub.gh.detect_current_user()
+                        if login.len() > 0 {
+                            emit(ev_ch, .ViewerDetected { login })
+                        }
+                        let detected = blithub.gh.detect_current_repo()
+                        if detected is .Some(repo) {
+                            active_repo = .Some(repo.clone())
+                            selected_project_number = 0u64
+                            emit(ev_ch, .RepoDetected { repo })
+                            next_poll_ns = 0u64
+                        }
+                    }
+                    .Stop => {
+                        running = false
+                    }
+                }
+            }
+            .Err(.Timeout) => { }
+            .Err(.Closed) => {
+                running = false
+            }
+        }
+
+        if running {
+            let now_ns = std.perf.now_ns()
+            let eff = blithub.model.effective_poll_secs(poll_cfg, last_rate_limit)
+            if active_repo.is_some() && poll_cfg.enabled && (focused || !poll_cfg.pause_when_unfocused) && eff > 0u64 && now_ns >= next_poll_ns {
+                if active_repo is .Some(repo) {
+                    let owned_repo = repo.clone()
+                    match run_fetch_dashboard(owned_repo, pr_state, issue_state, selected_project_number, ev_ch) {
+                        .Some(rl) => {
+                            last_rate_limit = rl
+                            next_poll_ns = compute_next_ns(poll_cfg, last_rate_limit, std.perf.now_ns())
+                        }
+                        .None => {
+                            let wait = retry_wait_secs(poll_cfg, last_rate_limit)
+                            next_poll_ns = std.perf.now_ns() + wait * 1_000_000_000u64
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    std.sync.Channel.close(cmd_ch)
+    std.sync.Channel.close(ev_ch)
+}
+
+test "worker emits PollStarted and stops on Stop" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let cmd_ch = std.sync.Channel.unbounded<WorkerCmd>()
+        let ev_ch = std.sync.Channel.unbounded<WorkerEvent>()
+        let _ = std.sync.Channel.try_send(cmd_ch, .Stop)
+        let cfg = blithub.model.PollConfig { enabled: false }
+        blithub.poller.run_worker(cmd_ch, ev_ch, .None, cfg)
+        let ok = match move std.sync.Channel.recv_timeout(ev_ch, 1_000_000u64) {
+            .Ok(ev) => {
+                match move ev {
+                    .PollStarted => true,
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
+        assert ok
+        std.sync.Channel.release(move cmd_ch)
+        std.sync.Channel.release(move ev_ch)
+    }
+}

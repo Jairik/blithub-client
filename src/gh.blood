@@ -1,0 +1,1161 @@
+namespace blithub.gh
+
+pub struct GhError {
+    pub message: str
+    pub rate_limited: bool = false
+}
+
+// --- tiny JSON access helpers (all take read borrows; return owned strings) ---
+
+priv fn jstr(v: std.json.Value, key: str) -> str {
+    if v.get_view(key) is .Some(f) {
+        if f is .Str { value } {
+            return value.clone()
+        }
+    }
+    ""
+}
+
+priv fn ju64(v: std.json.Value, key: str) -> u64 {
+    if v.get_view(key) is .Some(f) {
+        if f.as_u64() is .Some(n) {
+            return n
+        }
+        if f.as_i64() is .Some(i) {
+            if i >= 0 {
+                return i.to_u64()
+            }
+        }
+    }
+    0u64
+}
+
+priv fn jbool(v: std.json.Value, key: str) -> bool {
+    if v.get_view(key) is .Some(f) {
+        if f.as_bool() is .Some(b) {
+            return b
+        }
+    }
+    false
+}
+
+priv fn jtotal(v: std.json.Value, key: str) -> u64 {
+    if v.get_view(key) is .Some(obj) {
+        if !obj.is_null() {
+            return ju64(obj, "totalCount")
+        }
+    }
+    0u64
+}
+
+// --- query builders ---
+
+priv fn pr_states_literal(s: blithub.model.StateFilter) -> str {
+    match s {
+        .Open => "OPEN",
+        .Closed => "CLOSED",
+        .All => "OPEN, CLOSED, MERGED",
+    }
+}
+
+priv fn issue_states_literal(s: blithub.model.StateFilter) -> str {
+    match s {
+        .Open => "OPEN",
+        .Closed => "CLOSED",
+        .All => "OPEN, CLOSED",
+    }
+}
+
+pub fn build_dashboard_query(pr_state: blithub.model.StateFilter, issue_state: blithub.model.StateFilter, include_project_items: bool) -> str {
+    let pr_states = pr_states_literal(pr_state)
+    let issue_states = issue_states_literal(issue_state)
+
+    let q = std.text.with_capacity(4096u64)
+    q.push("query Dashboard($$owner: String!, $$repo: String!")
+    if include_project_items {
+        q.push(", $$projectNumber: Int!")
+    }
+    q.push(") {\n")
+    q.push("  rateLimit { limit cost remaining used resetAt }\n")
+    q.push("  repository(owner: $$owner, name: $$repo) {\n")
+    q.push("    owner {\n")
+    q.push("      __typename\n")
+
+    let projects_sel = "      projectsV2(first: 5, orderBy: {field: UPDATED_AT, direction: DESC}) {\n        nodes { id number title url closed items { totalCount } fields { totalCount } }\n      }\n"
+    let items_sel = "      projectV2(number: $$projectNumber) {\n        items(first: 20) {\n          nodes {\n            id\n            type\n            content {\n              ... on Issue { number title state url repository { nameWithOwner } }\n              ... on PullRequest { number title state url repository { nameWithOwner } }\n              ... on DraftIssue { title }\n            }\n            fieldValues(first: 10) {\n              nodes {\n                ... on ProjectV2ItemFieldSingleSelectValue { name field { ... on ProjectV2FieldCommon { name } } }\n                ... on ProjectV2ItemFieldTextValue { text field { ... on ProjectV2FieldCommon { name } } }\n                ... on ProjectV2ItemFieldDateValue { date field { ... on ProjectV2FieldCommon { name } } }\n                ... on ProjectV2ItemFieldNumberValue { number field { ... on ProjectV2FieldCommon { name } } }\n                ... on ProjectV2ItemFieldIterationValue { title field { ... on ProjectV2FieldCommon { name } } }\n              }\n            }\n          }\n        }\n      }\n"
+
+    q.push("      ... on Organization {\n")
+    q.push(projects_sel)
+    if include_project_items {
+        q.push(items_sel)
+    }
+    q.push("      }\n")
+
+    q.push("      ... on User {\n")
+    q.push(projects_sel)
+    if include_project_items {
+        q.push(items_sel)
+    }
+    q.push("      }\n")
+
+    q.push("    }\n")
+
+    q.push("    pullRequests(first: 30, states: [")
+    q.push(pr_states)
+    q.push("], orderBy: {field: UPDATED_AT, direction: DESC}) {\n")
+    q.push("      nodes {\n")
+    q.push("        number\n        title\n        state\n        isDraft\n        url\n        updatedAt\n")
+    q.push("        headRefName\n        baseRefName\n        mergeable\n        additions\n        deletions\n        changedFiles\n")
+    q.push("        author { login }\n")
+    q.push("        comments { totalCount }\n")
+    q.push("        labels(first: 10) { nodes { name color } }\n")
+    q.push("        reviewRequests(first: 5) { nodes { requestedReviewer { ... on User { login } ... on Team { name } } } }\n")
+    q.push("        commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }\n")
+    q.push("      }\n    }\n")
+
+    q.push("    issues(first: 30, states: [")
+    q.push(issue_states)
+    q.push("], orderBy: {field: UPDATED_AT, direction: DESC}) {\n")
+    q.push("      nodes {\n")
+    q.push("        number\n        title\n        state\n        stateReason\n        url\n        updatedAt\n")
+    q.push("        author { login }\n")
+    q.push("        comments { totalCount }\n")
+    q.push("        assignees(first: 5) { nodes { login } }\n")
+    q.push("        labels(first: 10) { nodes { name color } }\n")
+    q.push("      }\n    }\n")
+
+    q.push("  }\n}\n")
+    q
+}
+
+priv fn build_pr_detail_query() -> str {
+    let q = "query PrDetail($$owner: String!, $$repo: String!, $$number: Int!) {\n"
+    q.push("  rateLimit { limit cost remaining used resetAt }\n")
+    q.push("  repository(owner: $$owner, name: $$repo) {\n")
+    q.push("    pullRequest(number: $$number) {\n")
+    q.push("      number\n      body\n      mergeStateStatus\n      reviewDecision\n")
+    q.push("      assignees(first: 10) { nodes { login } }\n")
+    q.push("      comments(last: 20) { nodes { author { login } body createdAt } }\n")
+    q.push("      commits(last: 1) {\n        nodes {\n          commit {\n            statusCheckRollup {\n              contexts(first: 20) {\n                nodes {\n                  ... on CheckRun { name status conclusion detailsUrl }\n                  ... on StatusContext { context state targetUrl }\n                }\n              }\n            }\n          }\n        }\n      }\n")
+    q.push("    }\n  }\n}\n")
+    q
+}
+
+priv fn build_issue_detail_query() -> str {
+    let q = "query IssueDetail($$owner: String!, $$repo: String!, $$number: Int!) {\n"
+    q.push("  rateLimit { limit cost remaining used resetAt }\n")
+    q.push("  repository(owner: $$owner, name: $$repo) {\n")
+    q.push("    issue(number: $$number) {\n")
+    q.push("      number\n      body\n      milestone { title }\n")
+    q.push("      comments(last: 20) { nodes { author { login } body createdAt } }\n")
+    q.push("    }\n  }\n}\n")
+    q
+}
+
+priv fn build_project_items_query(is_org: bool) -> str {
+    let root_field = if is_org { "organization" } else { "user" }
+    let q = "query ProjectItems($$login: String!, $$number: Int!) {\n"
+    q.push("  rateLimit { limit cost remaining used resetAt }\n")
+    q.push("  ")
+    q.push(root_field)
+    q.push("(login: $$login) {\n")
+    q.push("    projectV2(number: $$number) {\n")
+    q.push("      items(first: 20) {\n        nodes {\n          id\n          type\n")
+    q.push("          content {\n            ... on Issue { number title state url repository { nameWithOwner } }\n            ... on PullRequest { number title state url repository { nameWithOwner } }\n            ... on DraftIssue { title }\n          }\n")
+    q.push("          fieldValues(first: 10) {\n            nodes {\n              ... on ProjectV2ItemFieldSingleSelectValue { name field { ... on ProjectV2FieldCommon { name } } }\n              ... on ProjectV2ItemFieldTextValue { text field { ... on ProjectV2FieldCommon { name } } }\n              ... on ProjectV2ItemFieldDateValue { date field { ... on ProjectV2FieldCommon { name } } }\n              ... on ProjectV2ItemFieldNumberValue { number field { ... on ProjectV2FieldCommon { name } } }\n              ... on ProjectV2ItemFieldIterationValue { title field { ... on ProjectV2FieldCommon { name } } }\n            }\n          }\n")
+    q.push("        }\n      }\n    }\n  }\n}\n")
+    q
+}
+
+// --- gh process helpers ---
+
+priv fn looks_rate_limited(text: str) -> bool {
+    let low = std.text.lower(text)
+    if std.text.contains(low, "rate limit") { return true }
+    if std.text.contains(low, "rate_limited") { return true }
+    if std.text.contains(low, "secondary rate") { return true }
+    if std.text.contains(low, "abuse detection") { return true }
+    false
+}
+
+priv fn graphql_error_message(stderr: str, stdout: str) -> str {
+    let s = std.text.trim(stderr)
+    if s.len() > 0 { return s.clone() }
+    let o = std.text.trim(stdout)
+    if o.len() > 0 { return o.clone() }
+    "gh api graphql failed"
+}
+
+priv fn handle_gh_output(out: std.sys.Output) -> str fails { GhError } {
+    if out.timed_out {
+        fail GhError { message: "gh command timed out", rate_limited: false }
+    }
+    let ok = match out.status {
+        .Code { code } => code == 0u8,
+        _ => false,
+    }
+    let raw = std.text.trim(out.stdout)
+    if !ok {
+        // gh may still emit a GraphQL JSON body (with errors) on a nonzero exit;
+        // let the parser inspect those errors.
+        if std.text.starts_with(raw, "{") && std.text.contains(raw, "\"data\"") {
+            return raw.clone()
+        }
+        let combined = graphql_error_message(out.stderr, out.stdout)
+        let limited = looks_rate_limited(out.stderr) || looks_rate_limited(out.stdout)
+        let msg = if combined.len() > 0 { combined.clone() } else { "gh api graphql failed" }
+        fail GhError { message: msg, rate_limited: limited }
+    }
+    if raw.len() == 0 {
+        if looks_rate_limited(out.stderr) {
+            fail GhError { message: graphql_error_message(out.stderr, out.stdout), rate_limited: true }
+        }
+        fail GhError { message: "gh returned an empty response", rate_limited: false }
+    }
+    raw.clone()
+}
+
+priv fn exec_graphql(query: str, extra: Vec<str>) -> str needs { std.sys.Process } fails { GhError } {
+    let cmd = std.sys.command("gh")
+    std.sys.arg(mut cmd, "api")
+    std.sys.arg(mut cmd, "graphql")
+    std.sys.arg(mut cmd, "-f")
+    let qarg = "query="
+    qarg.push(query)
+    std.sys.arg(mut cmd, qarg)
+    for a in extra {
+        std.sys.arg(mut cmd, a)
+    }
+    std.sys.timeout(mut cmd, 15_000_000_000u64)
+    let out = try {
+        std.sys.Process.run_status(cmd)?
+    } catch {
+        std.sys.IoError { .. } => {
+            fail GhError { message: "failed to run gh (is it installed?)", rate_limited: false }
+        }
+    }
+    let raw = handle_gh_output(out)?
+    raw
+}
+
+priv fn parse_json_value(raw: str) -> std.json.Value fails { GhError } {
+    let root = try {
+        let v = std.json.Value.parse(raw)?
+        v
+    } catch {
+        std.json.Bad { .. } => {
+            fail GhError { message: "invalid JSON from gh", rate_limited: false }
+        }
+    }
+    root
+}
+
+priv fn is_rate_limit_error(err_type: str, message: str) -> bool {
+    if err_type == "RATE_LIMITED" { return true }
+    looks_rate_limited(message)
+}
+
+priv fn inspect_graphql_errors(root: std.json.Value) -> str fails { GhError } {
+    let warning = ""
+    if root.get_view("errors") is .Some(errs) {
+        if !errs.is_null() {
+            if errs is .List { items } {
+                let sl = std.buf.slice(items, 0, std.buf.len(items))
+                for e in sl {
+                    if !e.is_null() {
+                        let msg = jstr(e, "message")
+                        let typ = jstr(e, "type")
+                        if is_rate_limit_error(typ, msg) {
+                            let m = if msg.len() > 0 { msg.clone() } else { "GitHub rate limit exceeded" }
+                            fail GhError { message: m, rate_limited: true }
+                        }
+                        if msg.len() > 0 {
+                            if warning.len() > 0 { warning.push("; ") }
+                            warning.push(msg)
+                        }
+                    }
+                }
+            } else if errs is .Str { value } {
+                if looks_rate_limited(value) {
+                    fail GhError { message: value.clone(), rate_limited: true }
+                }
+                if value.len() > 0 {
+                    warning.push(value)
+                }
+            }
+        }
+    }
+    warning
+}
+
+priv fn parse_rate_limit(data: std.json.Value) -> blithub.model.RateLimitInfo {
+    let rl = blithub.model.RateLimitInfo {}
+    if data.get_view("rateLimit") is .Some(r) {
+        if !r.is_null() && r.is_object() {
+            rl.limit = ju64(r, "limit")
+            rl.remaining = ju64(r, "remaining")
+            rl.used = ju64(r, "used")
+            rl.cost = ju64(r, "cost")
+            rl.reset_at = jstr(r, "resetAt")
+            rl.known = true
+        }
+    }
+    rl
+}
+
+priv fn parse_rate_limit_opt(data: std.json.Value) -> Option<blithub.model.RateLimitInfo> {
+    let rl = parse_rate_limit(data)
+    if rl.known { .Some(rl) } else { .None }
+}
+
+// --- dashboard parsing ---
+
+priv fn parse_labels(v: std.json.Value) -> Vec<blithub.model.Label> {
+    let out: Vec<blithub.model.Label> = []
+    if v.get_view("labels") is .Some(lv) {
+        if !lv.is_null() && lv.get_view("nodes") is .Some(nodes) {
+            if nodes is .List { items } {
+                let sl = std.buf.slice(items, 0, std.buf.len(items))
+                for it in sl {
+                    if !it.is_null() {
+                        let name = jstr(it, "name")
+                        let color = jstr(it, "color")
+                        out.push(blithub.model.Label { name, color })
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+priv fn parse_review_requests(v: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    if v.get_view("reviewRequests") is .Some(rr) {
+        if !rr.is_null() && rr.get_view("nodes") is .Some(nodes) {
+            if nodes is .List { items } {
+                let sl = std.buf.slice(items, 0, std.buf.len(items))
+                for it in sl {
+                    if !it.is_null() && it.get_view("requestedReviewer") is .Some(rev) {
+                        if !rev.is_null() {
+                            let login = jstr(rev, "login")
+                            if login.len() > 0 {
+                                out.push(login)
+                            } else {
+                                let name = jstr(rev, "name")
+                                if name.len() > 0 {
+                                    out.push(name)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+priv fn parse_author_login(v: std.json.Value, key: str) -> str {
+    if v.get_view(key) is .Some(a) {
+        if !a.is_null() {
+            return jstr(a, "login")
+        }
+    }
+    ""
+}
+
+priv fn parse_ci_state(v: std.json.Value) -> str {
+    if v.get_view("commits") is .Some(c) {
+        if !c.is_null() && c.get_view("nodes") is .Some(nodes) {
+            if nodes.at_view(0) is .Some(node) {
+                if !node.is_null() && node.get_view("commit") is .Some(commit) {
+                    if !commit.is_null() && commit.get_view("statusCheckRollup") is .Some(scr) {
+                        if !scr.is_null() {
+                            return jstr(scr, "state")
+                        }
+                    }
+                }
+            }
+        }
+    }
+    ""
+}
+
+priv fn parse_pr_item(v: std.json.Value) -> blithub.model.PrItem {
+    let labels = parse_labels(v)
+    let review_requests = parse_review_requests(v)
+    blithub.model.PrItem {
+        number: ju64(v, "number"),
+        title: jstr(v, "title"),
+        state: jstr(v, "state"),
+        is_draft: jbool(v, "isDraft"),
+        url: jstr(v, "url"),
+        author: parse_author_login(v, "author"),
+        updated_at: jstr(v, "updatedAt"),
+        head_ref: jstr(v, "headRefName"),
+        base_ref: jstr(v, "baseRefName"),
+        mergeable: jstr(v, "mergeable"),
+        ci_state: parse_ci_state(v),
+        additions: ju64(v, "additions"),
+        deletions: ju64(v, "deletions"),
+        changed_files: ju64(v, "changedFiles"),
+        comment_count: jtotal(v, "comments"),
+        review_requests,
+        labels,
+    }
+}
+
+priv fn parse_prs(repo_v: std.json.Value) -> Vec<blithub.model.PrItem> {
+    let out: Vec<blithub.model.PrItem> = []
+    if repo_v.get_view("pullRequests") is .Some(p) {
+        if !p.is_null() && p.get_view("nodes") is .Some(nodes) {
+            if nodes is .List { items } {
+                let sl = std.buf.slice(items, 0, std.buf.len(items))
+                for it in sl {
+                    if !it.is_null() {
+                        out.push(parse_pr_item(it))
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+priv fn parse_assignees(v: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    if v.get_view("assignees") is .Some(a) {
+        if !a.is_null() && a.get_view("nodes") is .Some(nodes) {
+            if nodes is .List { items } {
+                let sl = std.buf.slice(items, 0, std.buf.len(items))
+                for it in sl {
+                    if !it.is_null() {
+                        out.push(jstr(it, "login"))
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+priv fn parse_issue_item(v: std.json.Value) -> blithub.model.IssueItem {
+    let labels = parse_labels(v)
+    let assignees = parse_assignees(v)
+    blithub.model.IssueItem {
+        number: ju64(v, "number"),
+        title: jstr(v, "title"),
+        state: jstr(v, "state"),
+        state_reason: jstr(v, "stateReason"),
+        url: jstr(v, "url"),
+        author: parse_author_login(v, "author"),
+        updated_at: jstr(v, "updatedAt"),
+        comment_count: jtotal(v, "comments"),
+        assignees,
+        labels,
+    }
+}
+
+priv fn parse_issues(repo_v: std.json.Value) -> Vec<blithub.model.IssueItem> {
+    let out: Vec<blithub.model.IssueItem> = []
+    if repo_v.get_view("issues") is .Some(p) {
+        if !p.is_null() && p.get_view("nodes") is .Some(nodes) {
+            if nodes is .List { items } {
+                let sl = std.buf.slice(items, 0, std.buf.len(items))
+                for it in sl {
+                    if !it.is_null() {
+                        out.push(parse_issue_item(it))
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+priv fn parse_projects(owner_v: std.json.Value) -> Vec<blithub.model.ProjectMeta> {
+    let out: Vec<blithub.model.ProjectMeta> = []
+    if owner_v.get_view("projectsV2") is .Some(p) {
+        if !p.is_null() && p.get_view("nodes") is .Some(nodes) {
+            if nodes is .List { items } {
+                let sl = std.buf.slice(items, 0, std.buf.len(items))
+                for it in sl {
+                    if !it.is_null() {
+                        out.push(blithub.model.ProjectMeta {
+                            id: jstr(it, "id"),
+                            number: ju64(it, "number"),
+                            title: jstr(it, "title"),
+                            url: jstr(it, "url"),
+                            closed: jbool(it, "closed"),
+                            item_count: jtotal(it, "items"),
+                            field_count: jtotal(it, "fields"),
+                        })
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+priv fn normalize_item_type(raw: str) -> str {
+    if raw == "ISSUE" { "Issue" }
+    else if raw == "PULL_REQUEST" { "PullRequest" }
+    else if raw == "DRAFT_ISSUE" { "DraftIssue" }
+    else { raw.clone() }
+}
+
+priv fn extract_field_value(val: std.json.Value) -> str {
+    if val.get_view("name") is .Some(f) {
+        if f is .Str { value } { return value.clone() }
+    }
+    if val.get_view("text") is .Some(f) {
+        if f is .Str { value } { return value.clone() }
+    }
+    if val.get_view("date") is .Some(f) {
+        if f is .Str { value } { return value.clone() }
+    }
+    if val.get_view("title") is .Some(f) {
+        if f is .Str { value } { return value.clone() }
+    }
+    if val.get_view("number") is .Some(f) {
+        if f is .Number { value } { return value.text.clone() }
+    }
+    ""
+}
+
+priv fn parse_project_items(project_v: std.json.Value) -> Vec<blithub.model.ProjectItem> {
+    let out: Vec<blithub.model.ProjectItem> = []
+    if project_v.get_view("items") is .Some(p) {
+        if !p.is_null() && p.get_view("nodes") is .Some(nodes) {
+            if nodes is .List { items } {
+                let sl = std.buf.slice(items, 0, std.buf.len(items))
+                for node in sl {
+                    if !node.is_null() {
+                        let id = jstr(node, "id")
+                        let raw_type = jstr(node, "type")
+                        let item_type = normalize_item_type(raw_type)
+                        let title = ""
+                        let state = ""
+                        let number = 0u64
+                        let repo = ""
+                        let url = ""
+                        if node.get_view("content") is .Some(content) {
+                            if !content.is_null() {
+                                title = jstr(content, "title")
+                                state = jstr(content, "state")
+                                number = ju64(content, "number")
+                                url = jstr(content, "url")
+                                if content.get_view("repository") is .Some(ro) {
+                                    if !ro.is_null() {
+                                        repo = jstr(ro, "nameWithOwner")
+                                    }
+                                }
+                            }
+                        }
+                        let fields: Vec<blithub.model.ProjectFieldVal> = []
+                        let status = ""
+                        if node.get_view("fieldValues") is .Some(fv) {
+                            if !fv.is_null() && fv.get_view("nodes") is .Some(fvnodes) {
+                                if fvnodes is .List { items: fvitems } {
+                                    let fvsl = std.buf.slice(fvitems, 0, std.buf.len(fvitems))
+                                    for val in fvsl {
+                                        if !val.is_null() {
+                                            let field_name = ""
+                                            if val.get_view("field") is .Some(fo) {
+                                                if !fo.is_null() {
+                                                    field_name = jstr(fo, "name")
+                                                }
+                                            }
+                                            if field_name.len() > 0 {
+                                                let value = extract_field_value(val)
+                                                if value.len() > 0 {
+                                                    if std.text.eq_ignore_ascii_case(field_name, "Status") {
+                                                        status = value.clone()
+                                                    }
+                                                    fields.push(blithub.model.ProjectFieldVal {
+                                                        field_name,
+                                                        value,
+                                                    })
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        out.push(blithub.model.ProjectItem {
+                            id,
+                            item_type,
+                            title,
+                            state,
+                            number,
+                            repo,
+                            url,
+                            status,
+                            fields,
+                        })
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+pub fn parse_dashboard_json(raw_json: str, repo: blithub.model.RepoRef, selected_project_number: u64) -> blithub.model.DashboardPayload fails { GhError } {
+    let root = parse_json_value(raw_json)?
+    let warning = inspect_graphql_errors(root)?
+    if root.get_view("data") is .Some(data) {
+        if !data.is_null() {
+            if data.get_view("repository") is .Some(repo_v) {
+                if !repo_v.is_null() {
+                    let rl = parse_rate_limit(data)
+                    let is_org = false
+                    let projects: Vec<blithub.model.ProjectMeta> = []
+                    let project_items: Vec<blithub.model.ProjectItem> = []
+                    if repo_v.get_view("owner") is .Some(owner) {
+                        if !owner.is_null() {
+                            if jstr(owner, "__typename") == "Organization" {
+                                is_org = true
+                            }
+                            projects = parse_projects(owner)
+                            if selected_project_number > 0 {
+                                if owner.get_view("projectV2") is .Some(pv) {
+                                    if !pv.is_null() {
+                                        project_items = parse_project_items(pv)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    return blithub.model.DashboardPayload {
+                        repo: repo.clone(),
+                        is_org,
+                        prs: parse_prs(repo_v),
+                        issues: parse_issues(repo_v),
+                        projects,
+                        selected_project_number,
+                        project_items,
+                        rate_limit: rl,
+                        fetched_at_ms: 0u64,
+                        warning,
+                    }
+                }
+            }
+        }
+    }
+    let msg = if warning.len() > 0 { warning.clone() } else { "missing repository in GraphQL response" }
+    fail GhError { message: msg, rate_limited: false }
+}
+
+// --- detail parsers ---
+
+priv fn parse_comments(v: std.json.Value) -> Vec<blithub.model.CommentItem> {
+    let out: Vec<blithub.model.CommentItem> = []
+    if v.get_view("comments") is .Some(c) {
+        if !c.is_null() && c.get_view("nodes") is .Some(nodes) {
+            if nodes is .List { items } {
+                let sl = std.buf.slice(items, 0, std.buf.len(items))
+                for n in sl {
+                    if !n.is_null() {
+                        let author = ""
+                        if n.get_view("author") is .Some(a) {
+                            if !a.is_null() {
+                                author = jstr(a, "login")
+                            }
+                        }
+                        out.push(blithub.model.CommentItem {
+                            author,
+                            body: jstr(n, "body"),
+                            created_at: jstr(n, "createdAt"),
+                        })
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+priv fn parse_checks(pr: std.json.Value) -> Vec<blithub.model.CheckItem> {
+    let out: Vec<blithub.model.CheckItem> = []
+    if pr.get_view("commits") is .Some(commits) {
+        if !commits.is_null() && commits.get_view("nodes") is .Some(nodes) {
+            if nodes.at_view(0) is .Some(node) {
+                if !node.is_null() && node.get_view("commit") is .Some(commit) {
+                    if !commit.is_null() && commit.get_view("statusCheckRollup") is .Some(scr) {
+                        if !scr.is_null() && scr.get_view("contexts") is .Some(ctxs) {
+                            if !ctxs.is_null() && ctxs.get_view("nodes") is .Some(ctx_nodes) {
+                                if ctx_nodes is .List { items } {
+                                    let sl = std.buf.slice(items, 0, std.buf.len(items))
+                                    for c in sl {
+                                        if !c.is_null() {
+                                            let name = jstr(c, "name")
+                                            if name.len() > 0 {
+                                                out.push(blithub.model.CheckItem {
+                                                    name,
+                                                    status: jstr(c, "status"),
+                                                    conclusion: jstr(c, "conclusion"),
+                                                    url: jstr(c, "detailsUrl"),
+                                                })
+                                            } else {
+                                                let ctx = jstr(c, "context")
+                                                if ctx.len() > 0 {
+                                                    out.push(blithub.model.CheckItem {
+                                                        name: ctx,
+                                                        status: jstr(c, "state"),
+                                                        conclusion: "",
+                                                        url: jstr(c, "targetUrl"),
+                                                    })
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+priv fn parse_pr_detail(pr: std.json.Value) -> blithub.model.PrDetail {
+    blithub.model.PrDetail {
+        number: ju64(pr, "number"),
+        body: jstr(pr, "body"),
+        merge_state_status: jstr(pr, "mergeStateStatus"),
+        review_decision: jstr(pr, "reviewDecision"),
+        assignees: parse_assignees(pr),
+        checks: parse_checks(pr),
+        comments: parse_comments(pr),
+        loaded: true,
+    }
+}
+
+priv fn parse_issue_detail(issue: std.json.Value) -> blithub.model.IssueDetail {
+    let milestone = ""
+    if issue.get_view("milestone") is .Some(m) {
+        if !m.is_null() {
+            milestone = jstr(m, "title")
+        }
+    }
+    blithub.model.IssueDetail {
+        number: ju64(issue, "number"),
+        body: jstr(issue, "body"),
+        milestone,
+        comments: parse_comments(issue),
+        loaded: true,
+    }
+}
+
+// --- public fetch API ---
+
+pub fn detect_current_repo() -> Option<blithub.model.RepoRef> needs { std.sys.Process } {
+    let cmd = std.sys.command("gh")
+    std.sys.arg(mut cmd, "repo")
+    std.sys.arg(mut cmd, "view")
+    std.sys.arg(mut cmd, "--json")
+    std.sys.arg(mut cmd, "nameWithOwner")
+    std.sys.arg(mut cmd, "--jq")
+    std.sys.arg(mut cmd, ".nameWithOwner")
+    std.sys.timeout(mut cmd, 5_000_000_000u64)
+    let out = try {
+        std.sys.Process.run_status(cmd)?
+    } catch {
+        std.sys.IoError { .. } => return .None,
+    }
+    if out.timed_out { return .None }
+    let ok = match out.status {
+        .Code { code } => code == 0u8,
+        _ => false,
+    }
+    if !ok { return .None }
+    blithub.model.parse_repo_ref(out.stdout)
+}
+
+pub fn detect_current_user() -> str needs { std.sys.Process } {
+    let cmd = std.sys.command("gh")
+    std.sys.arg(mut cmd, "api")
+    std.sys.arg(mut cmd, "user")
+    std.sys.arg(mut cmd, "--jq")
+    std.sys.arg(mut cmd, ".login")
+    std.sys.timeout(mut cmd, 5_000_000_000u64)
+    let out = try {
+        std.sys.Process.run_status(cmd)?
+    } catch {
+        std.sys.IoError { .. } => return "",
+    }
+    if out.timed_out { return "" }
+    let ok = match out.status {
+        .Code { code } => code == 0u8,
+        _ => false,
+    }
+    if !ok { return "" }
+    std.text.trim(out.stdout)
+}
+
+pub fn fetch_dashboard(repo: blithub.model.RepoRef, pr_state: blithub.model.StateFilter, issue_state: blithub.model.StateFilter, selected_project_number: u64) -> blithub.model.DashboardPayload needs { std.sys.Process, std.sys.Clock } fails { GhError } {
+    let include_items = selected_project_number > 0
+    let query = build_dashboard_query(pr_state, issue_state, include_items)
+    let extra: Vec<str> = []
+    extra.push("-f")
+    let owner_arg = "owner="
+    owner_arg.push(repo.owner)
+    extra.push(owner_arg)
+    extra.push("-f")
+    let repo_arg = "repo="
+    repo_arg.push(repo.name)
+    extra.push(repo_arg)
+    if include_items {
+        extra.push("-F")
+        extra.push("projectNumber=$selected_project_number")
+    }
+    let raw = exec_graphql(query, extra)?
+    let payload = try {
+        parse_dashboard_json(raw, repo, selected_project_number)?
+    } catch {
+        GhError { message, rate_limited } => {
+            let limited = rate_limited || looks_rate_limited(raw)
+            let msg = if message.len() > 0 { message } else { "failed to parse dashboard response" }
+            fail GhError { message: msg, rate_limited: limited }
+        }
+    }
+    let wall = std.time.wall_ns()
+    payload.fetched_at_ms = if wall > 0i64 { wall.to_u64() / 1_000_000u64 } else { 0u64 }
+    payload
+}
+
+pub fn fetch_pr_detail(repo: blithub.model.RepoRef, number: u64) -> (blithub.model.PrDetail, Option<blithub.model.RateLimitInfo>) needs { std.sys.Process } fails { GhError } {
+    let query = build_pr_detail_query()
+    let extra: Vec<str> = []
+    extra.push("-f")
+    let owner_arg = "owner="
+    owner_arg.push(repo.owner)
+    extra.push(owner_arg)
+    extra.push("-f")
+    let repo_arg = "repo="
+    repo_arg.push(repo.name)
+    extra.push(repo_arg)
+    extra.push("-F")
+    extra.push("number=$number")
+    let raw = exec_graphql(query, extra)?
+    let root = parse_json_value(raw)?
+    let warning = inspect_graphql_errors(root)?
+    if root.get_view("data") is .Some(data) {
+        if !data.is_null() {
+            let rl = parse_rate_limit_opt(data)
+            if data.get_view("repository") is .Some(repo_v) {
+                if !repo_v.is_null() && repo_v.get_view("pullRequest") is .Some(pr) {
+                    if !pr.is_null() {
+                        return (parse_pr_detail(pr), rl)
+                    }
+                }
+            }
+            let msg = if warning.len() > 0 { warning.clone() } else { "pull request not found" }
+            fail GhError { message: msg, rate_limited: false }
+        }
+    }
+    let msg = if warning.len() > 0 { warning.clone() } else { "missing data in PR detail response" }
+    fail GhError { message: msg, rate_limited: false }
+}
+
+pub fn fetch_issue_detail(repo: blithub.model.RepoRef, number: u64) -> (blithub.model.IssueDetail, Option<blithub.model.RateLimitInfo>) needs { std.sys.Process } fails { GhError } {
+    let query = build_issue_detail_query()
+    let extra: Vec<str> = []
+    extra.push("-f")
+    let owner_arg = "owner="
+    owner_arg.push(repo.owner)
+    extra.push(owner_arg)
+    extra.push("-f")
+    let repo_arg = "repo="
+    repo_arg.push(repo.name)
+    extra.push(repo_arg)
+    extra.push("-F")
+    extra.push("number=$number")
+    let raw = exec_graphql(query, extra)?
+    let root = parse_json_value(raw)?
+    let warning = inspect_graphql_errors(root)?
+    if root.get_view("data") is .Some(data) {
+        if !data.is_null() {
+            let rl = parse_rate_limit_opt(data)
+            if data.get_view("repository") is .Some(repo_v) {
+                if !repo_v.is_null() && repo_v.get_view("issue") is .Some(issue) {
+                    if !issue.is_null() {
+                        return (parse_issue_detail(issue), rl)
+                    }
+                }
+            }
+            let msg = if warning.len() > 0 { warning.clone() } else { "issue not found" }
+            fail GhError { message: msg, rate_limited: false }
+        }
+    }
+    let msg = if warning.len() > 0 { warning.clone() } else { "missing data in issue detail response" }
+    fail GhError { message: msg, rate_limited: false }
+}
+
+pub fn fetch_project_items(owner: str, is_org: bool, project_number: u64) -> (Vec<blithub.model.ProjectItem>, Option<blithub.model.RateLimitInfo>) needs { std.sys.Process } fails { GhError } {
+    let query = build_project_items_query(is_org)
+    let extra: Vec<str> = []
+    extra.push("-f")
+    let login_arg = "login="
+    login_arg.push(owner)
+    extra.push(login_arg)
+    extra.push("-F")
+    extra.push("number=$project_number")
+    let raw = exec_graphql(query, extra)?
+    let root = parse_json_value(raw)?
+    let warning = inspect_graphql_errors(root)?
+    if root.get_view("data") is .Some(data) {
+        if !data.is_null() {
+            let rl = parse_rate_limit_opt(data)
+            let root_name = if is_org { "organization" } else { "user" }
+            if data.get_view(root_name) is .Some(owner_v) {
+                if !owner_v.is_null() && owner_v.get_view("projectV2") is .Some(project_v) {
+                    if !project_v.is_null() {
+                        return (parse_project_items(project_v), rl)
+                    }
+                }
+            }
+            let msg = if warning.len() > 0 { warning.clone() } else { "project not found" }
+            fail GhError { message: msg, rate_limited: false }
+        }
+    }
+    let msg = if warning.len() > 0 { warning.clone() } else { "missing data in project items response" }
+    fail GhError { message: msg, rate_limited: false }
+}
+
+// --- unit tests ---
+
+test "build_dashboard_query avoids slow fields" {
+    let q = build_dashboard_query(.Open, .Open, true)
+    assert std.text.contains(q, "pullRequests(first: 30, states: [OPEN]")
+    assert std.text.contains(q, "issues(first: 30, states: [OPEN]")
+    assert std.text.contains(q, "rateLimit { limit cost remaining used resetAt }")
+    assert std.text.contains(q, "projectV2(number: $$projectNumber)")
+    assert std.text.contains(q, "mergeable")
+    assert !std.text.contains(q, "mergeStateStatus")
+    assert !std.text.contains(q, "reviewDecision")
+    let q2 = build_dashboard_query(.All, .All, false)
+    assert std.text.contains(q2, "states: [OPEN, CLOSED, MERGED]")
+    assert std.text.contains(q2, "states: [OPEN, CLOSED]")
+    assert !std.text.contains(q2, "projectV2")
+    let q3 = build_dashboard_query(.Closed, .Closed, false)
+    assert std.text.contains(q3, "states: [CLOSED]")
+}
+
+test "build_pr_detail_query includes lazy fields" {
+    let q = build_pr_detail_query()
+    assert std.text.contains(q, "mergeStateStatus")
+    assert std.text.contains(q, "reviewDecision")
+    assert std.text.contains(q, "body")
+    assert std.text.contains(q, "CheckRun")
+    assert std.text.contains(q, "StatusContext")
+    let iq = build_issue_detail_query()
+    assert std.text.contains(iq, "milestone { title }")
+    assert std.text.contains(iq, "body")
+    let orgq = build_project_items_query(true)
+    assert std.text.contains(orgq, "organization(login:")
+    let userq = build_project_items_query(false)
+    assert std.text.contains(userq, "user(login:")
+}
+
+test "parse_dashboard_json parses prs, issues, projects, and rate limit" {
+    let raw = r#"{
+      "data": {
+        "rateLimit": { "limit": 5000, "cost": 2, "remaining": 4866, "used": 134, "resetAt": "2026-12-28T23:52:37Z" },
+        "repository": {
+          "owner": {
+            "__typename": "Organization",
+            "projectsV2": {
+              "nodes": [
+                { "id": "PVT_1", "number": 20381, "title": "gh-skyline", "url": "https://github.com/orgs/github/projects/20381", "closed": false, "items": { "totalCount": 123 }, "fields": { "totalCount": 13 } }
+              ]
+            },
+            "projectV2": {
+              "items": {
+                "nodes": [
+                  {
+                    "id": "PVTI_1",
+                    "type": "ISSUE",
+                    "content": { "number": 13, "title": "Enhance embossing", "state": "OPEN", "url": "https://github.com/github/gh-skyline/issues/13", "repository": { "nameWithOwner": "github/gh-skyline" } },
+                    "fieldValues": {
+                      "nodes": [
+                        { "name": "Ready to Start", "field": { "name": "Status" } },
+                        { "text": "High", "field": { "name": "Priority" } },
+                        { "date": "2026-01-02", "field": { "name": "Target" } },
+                        { "number": 8, "field": { "name": "Points" } },
+                        { "title": "Sprint 1", "field": { "name": "Iteration" } }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "PVTI_2",
+                    "type": "DRAFT_ISSUE",
+                    "content": { "title": "Draft idea" },
+                    "fieldValues": { "nodes": [] }
+                  }
+                ]
+              }
+            }
+          },
+          "pullRequests": {
+            "nodes": [
+              {
+                "number": 15471,
+                "title": "fix parser",
+                "state": "OPEN",
+                "isDraft": false,
+                "url": "https://github.com/cli/cli/pull/15471",
+                "updatedAt": "2026-12-28T20:00:00Z",
+                "headRefName": "fix-parser",
+                "baseRefName": "trunk",
+                "mergeable": "MERGEABLE",
+                "additions": 12,
+                "deletions": 3,
+                "changedFiles": 2,
+                "author": { "login": "lnuxe" },
+                "comments": { "totalCount": 4 },
+                "labels": { "nodes": [ { "name": "bug", "color": "d73a4a" } ] },
+                "reviewRequests": { "nodes": [ { "requestedReviewer": { "login": "niik" } }, { "requestedReviewer": { "name": "core" } } ] },
+                "commits": { "nodes": [ { "commit": { "statusCheckRollup": { "state": "SUCCESS" } } } ] }
+              }
+            ]
+          },
+          "issues": {
+            "nodes": [
+              {
+                "number": 42,
+                "title": "Something broke",
+                "state": "OPEN",
+                "stateReason": null,
+                "url": "https://github.com/cli/cli/issues/42",
+                "updatedAt": "2026-12-28T19:00:00Z",
+                "author": { "login": "alice" },
+                "comments": { "totalCount": 2 },
+                "assignees": { "nodes": [ { "login": "bob" } ] },
+                "labels": { "nodes": [ { "name": "enhancement", "color": "a2eeef" } ] }
+              }
+            ]
+          }
+        }
+      },
+      "errors": null
+    }"#
+    let repo = blithub.model.RepoRef { owner: "cli", name: "cli" }
+    let payload = parse_dashboard_json(raw, repo, 20381u64)?
+    assert payload.is_org
+    assert payload.rate_limit.known
+    assert payload.rate_limit.limit == 5000u64
+    assert payload.rate_limit.remaining == 4866u64
+    assert payload.rate_limit.used == 134u64
+    assert payload.rate_limit.cost == 2u64
+    assert payload.rate_limit.reset_at == "2026-12-28T23:52:37Z"
+    assert payload.prs.len() == 1u64
+    let pr = payload.prs[0]
+    assert pr.number == 15471u64
+    assert pr.title == "fix parser"
+    assert pr.is_draft == false
+    assert pr.author == "lnuxe"
+    assert pr.mergeable == "MERGEABLE"
+    assert pr.additions == 12u64
+    assert pr.deletions == 3u64
+    assert pr.changed_files == 2u64
+    assert pr.comment_count == 4u64
+    assert pr.ci_state == "SUCCESS"
+    assert pr.labels.len() == 1u64
+    assert pr.labels[0].name == "bug"
+    assert pr.review_requests.len() == 2u64
+    assert pr.review_requests[0] == "niik"
+    assert pr.review_requests[1] == "core"
+    assert payload.issues.len() == 1u64
+    let issue = payload.issues[0]
+    assert issue.number == 42u64
+    assert issue.state == "OPEN"
+    assert issue.state_reason == ""
+    assert issue.author == "alice"
+    assert issue.comment_count == 2u64
+    assert issue.assignees.len() == 1u64
+    assert issue.assignees[0] == "bob"
+    assert issue.labels[0].name == "enhancement"
+    assert payload.projects.len() == 1u64
+    let proj = payload.projects[0]
+    assert proj.number == 20381u64
+    assert proj.title == "gh-skyline"
+    assert proj.item_count == 123u64
+    assert proj.field_count == 13u64
+    assert payload.selected_project_number == 20381u64
+    assert payload.project_items.len() == 2u64
+    let item = payload.project_items[0]
+    assert item.id == "PVTI_1"
+    assert item.item_type == "Issue"
+    assert item.title == "Enhance embossing"
+    assert item.state == "OPEN"
+    assert item.number == 13u64
+    assert item.repo == "github/gh-skyline"
+    assert item.status == "Ready to Start"
+    assert item.fields.len() == 5u64
+    assert item.fields[1].field_name == "Priority"
+    assert item.fields[1].value == "High"
+    assert payload.project_items[1].item_type == "DraftIssue"
+    assert payload.project_items[1].title == "Draft idea"
+    assert payload.warning == ""
+}
+
+test "parse_dashboard_json detects rate limit error" {
+    let raw = r#"{
+      "data": null,
+      "errors": [
+        { "type": "RATE_LIMITED", "message": "API rate limit exceeded for user ID 123." }
+      ]
+    }"#
+    let repo = blithub.model.RepoRef { owner: "cli", name: "cli" }
+    let outcome = try {
+        let p = parse_dashboard_json(raw, repo, 0u64)?
+        p.prs.len()
+    } catch {
+        GhError { message, rate_limited } => {
+            assert rate_limited
+            assert std.text.contains(message, "rate limit")
+            999u64
+        }
+    }
+    assert outcome == 999u64
+}
+
+test "parse_dashboard_json surfaces partial errors as warning" {
+    let raw = r#"{
+      "data": {
+        "rateLimit": { "limit": 5000, "cost": 1, "remaining": 4000, "used": 1000, "resetAt": "2026-12-28T23:52:37Z" },
+        "repository": {
+          "owner": { "__typename": "User", "projectsV2": { "nodes": [] } },
+          "pullRequests": { "nodes": [] },
+          "issues": { "nodes": [] }
+        }
+      },
+      "errors": [ { "type": "NOT_FOUND", "message": "Could not resolve to a ProjectV2" } ]
+    }"#
+    let repo = blithub.model.RepoRef { owner: "cli", name: "cli" }
+    let payload = parse_dashboard_json(raw, repo, 0u64)?
+    assert !payload.is_org
+    assert std.text.contains(payload.warning, "Could not resolve")
+}
+
+test "parse_dashboard_json rejects malformed json" {
+    let repo = blithub.model.RepoRef { owner: "cli", name: "cli" }
+    let outcome = try {
+        let p = parse_dashboard_json("not json", repo, 0u64)?
+        p.prs.len()
+    } catch {
+        GhError { message, rate_limited } => {
+            assert !rate_limited
+            assert message.len() > 0
+            1u64
+        }
+    }
+    assert outcome == 1u64
+}
