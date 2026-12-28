@@ -1,0 +1,789 @@
+namespace blithub.tests
+
+priv fn base_state() -> blithub.state.State {
+    blithub.state.init_state(
+        blithub.model.AppConfig {},
+        blithub.config.CliArgs {},
+        "/tmp/blithub-test-config.json",
+    )
+}
+
+priv fn sample_state() -> blithub.state.State {
+    let s = base_state()
+    s.repo = .Some(blithub.model.RepoRef { owner: "acme", name: "widgets" })
+    s.repo_input.set("acme/widgets")
+    s.viewer_login = "alice"
+    s.is_org = true
+    s.rate_limit = blithub.model.RateLimitInfo {
+        limit: 5000u64
+        remaining: 4866u64
+        used: 134u64
+        cost: 2u64
+        reset_at: "2026-01-01T00:15:00Z"
+        known: true
+    }
+    s.prs.push(blithub.model.PrItem {
+        number: 7u64
+        title: "Fix login redirect"
+        state: "OPEN"
+        is_draft: false
+        url: "https://example.com/acme/widgets/pull/7"
+        author: "alice"
+        updated_at: "2026-01-01T00:00:00Z"
+        head_ref: "fix-login"
+        base_ref: "main"
+        mergeable: "MERGEABLE"
+        ci_state: "SUCCESS"
+        additions: 12u64
+        deletions: 3u64
+        changed_files: 2u64
+        comment_count: 1u64
+        review_requests: ["bob"]
+        labels: [blithub.model.Label { name: "bug", color: "#ff5555" }]
+    })
+    s.prs.push(blithub.model.PrItem {
+        number: 8u64
+        title: "Draft experimental widget"
+        state: "OPEN"
+        is_draft: true
+        url: "https://example.com/acme/widgets/pull/8"
+        author: "bob"
+        updated_at: "2026-01-01T00:00:00Z"
+        head_ref: "widget"
+        base_ref: "main"
+        mergeable: "UNKNOWN"
+        ci_state: "PENDING"
+        additions: 100u64
+        deletions: 1u64
+        changed_files: 9u64
+        comment_count: 0u64
+        review_requests: []
+        labels: [blithub.model.Label { name: "wip", color: "#888888" }]
+    })
+    s.prs.push(blithub.model.PrItem {
+        number: 9u64
+        title: "Old login cleanup"
+        state: "CLOSED"
+        is_draft: false
+        url: "https://example.com/acme/widgets/pull/9"
+        author: "alice"
+        updated_at: "2025-12-01T00:00:00Z"
+        head_ref: "cleanup"
+        base_ref: "main"
+        mergeable: "UNKNOWN"
+        ci_state: "FAILURE"
+        additions: 4u64
+        deletions: 40u64
+        changed_files: 3u64
+        comment_count: 2u64
+        review_requests: []
+        labels: [blithub.model.Label { name: "chore", color: "#55ff55" }]
+    })
+    s.issues.push(blithub.model.IssueItem {
+        number: 12u64
+        title: "Crash on empty repo"
+        state: "OPEN"
+        state_reason: ""
+        url: "https://example.com/acme/widgets/issues/12"
+        author: "carol"
+        updated_at: "2026-01-01T00:00:00Z"
+        comment_count: 2u64
+        assignees: ["alice"]
+        labels: [blithub.model.Label { name: "crash", color: "#ffaa00" }]
+    })
+    s.issues.push(blithub.model.IssueItem {
+        number: 13u64
+        title: "Docs typo"
+        state: "OPEN"
+        state_reason: ""
+        url: "https://example.com/acme/widgets/issues/13"
+        author: "dave"
+        updated_at: "2026-01-01T00:00:00Z"
+        comment_count: 0u64
+        assignees: []
+        labels: [blithub.model.Label { name: "docs", color: "#00aaff" }]
+    })
+    s.issues.push(blithub.model.IssueItem {
+        number: 14u64
+        title: "Fixed old crash"
+        state: "CLOSED"
+        state_reason: "COMPLETED"
+        url: "https://example.com/acme/widgets/issues/14"
+        author: "carol"
+        updated_at: "2025-12-01T00:00:00Z"
+        comment_count: 1u64
+        assignees: []
+        labels: [blithub.model.Label { name: "crash", color: "#ffaa00" }]
+    })
+    s.projects.push(blithub.model.ProjectMeta {
+        id: "PVT_1"
+        number: 3u64
+        title: "Roadmap"
+        url: "https://example.com/acme/widgets/projects/3"
+        closed: false
+        item_count: 2u64
+        field_count: 2u64
+    })
+    s.selected_project_number = 3u64
+    s.project_items.push(blithub.model.ProjectItem {
+        id: "PVTI_1"
+        item_type: "Issue"
+        title: "Crash on empty repo"
+        state: "OPEN"
+        number: 12u64
+        repo: "acme/widgets"
+        url: "https://example.com/acme/widgets/issues/12"
+        status: "In Progress"
+        fields: [
+            blithub.model.ProjectFieldVal { field_name: "Sprint", value: "1" }
+            blithub.model.ProjectFieldVal { field_name: "Priority", value: "High" }
+        ]
+    })
+    s.project_items.push(blithub.model.ProjectItem {
+        id: "PVTI_2"
+        item_type: "PullRequest"
+        title: "Login redesign"
+        state: "OPEN"
+        number: 7u64
+        repo: "acme/widgets"
+        url: "https://example.com/acme/widgets/pull/7"
+        status: "Todo"
+        fields: [
+            blithub.model.ProjectFieldVal { field_name: "Sprint", value: "2" }
+            blithub.model.ProjectFieldVal { field_name: "Priority", value: "Low" }
+        ]
+    })
+    s.pr_detail = .Some(blithub.model.PrDetail {
+        number: 7u64
+        body: "Fixes the redirect loop on login."
+        merge_state_status: "CLEAN"
+        review_decision: "APPROVED"
+        assignees: ["alice"]
+        checks: [blithub.model.CheckItem { name: "CI", status: "COMPLETED", conclusion: "SUCCESS", url: "" }]
+        comments: [blithub.model.CommentItem { author: "bob", body: "Looks good!", created_at: "2026-01-01" }]
+        loaded: true
+    })
+    s.issue_detail = .Some(blithub.model.IssueDetail {
+        number: 12u64
+        body: "Steps to reproduce..."
+        milestone: "v1"
+        comments: [blithub.model.CommentItem { author: "carol", body: "Still reproducing", created_at: "2026-01-01" }]
+        loaded: true
+    })
+    s
+}
+
+priv fn dispatch(mut s: blithub.state.State, move msg: blithub.state.Msg) -> blithub.state.StateAction {
+    let cmds = ui.Cmds.new<blithub.state.Msg>()
+    blithub.state.apply_msg(mut s, move msg, mut cmds)
+}
+
+priv fn test_update(mut s: blithub.state.State, move msg: blithub.state.Msg, mut cmds: ui.Cmds<blithub.state.Msg>) {
+    let _ = blithub.state.apply_msg(mut s, move msg, mut cmds)
+}
+
+priv fn test_draw(wid: blithub.state.WinId, s: blithub.state.State, mut v: ui.View<blithub.state.Msg>) {
+    blithub.ui_panels.draw_window(wid, s, mut v)
+}
+
+priv fn declared_window_count(s: blithub.state.State) -> u64 {
+    let sh = ui.app.Shell.new<blithub.state.WinId, blithub.state.Msg>()
+    blithub.shell(s, mut sh)
+    sh.len()
+}
+
+priv fn rl_with(remaining: u64) -> blithub.model.RateLimitInfo {
+    blithub.model.RateLimitInfo {
+        limit: 5000u64
+        remaining
+        used: 5000u64 - remaining
+        cost: 1u64
+        reset_at: "2026-01-01T00:00:00Z"
+        known: true
+    }
+}
+
+// ---------------------------------------------------------------------------
+// CLI + config
+// ---------------------------------------------------------------------------
+
+test "CLI parser handles separate and equals flags, clamping, and help" {
+    let args: Vec<str> = [
+        "blithub-client",
+        "--repo", "cli/cli",
+        "--theme", "nord-frost",
+        "--poll", "120",
+        "--window", "issues",
+        "--smoke-fetch",
+    ]
+    let cli = blithub.config.parse_cli_args(args)
+    assert cli.repo == "cli/cli"
+    assert cli.theme == "nord-frost"
+    assert cli.poll_secs == .Some(120u64)
+    assert cli.popout_view == "issues"
+    assert !cli.show_help
+
+    let args2: Vec<str> = [
+        "--repo=acme/widgets",
+        "--theme=github-light",
+        "--poll=5",
+        "--window=detail",
+        "-h",
+    ]
+    let cli2 = blithub.config.parse_cli_args(args2)
+    assert cli2.repo == "acme/widgets"
+    assert cli2.theme == "github-light"
+    assert cli2.poll_secs == .Some(10u64)
+    assert cli2.popout_view == "detail"
+    assert cli2.show_help
+
+    let args3: Vec<str> = ["-R", "owner/repo", "-t", "gruvbox", "-p", "0", "-w", "prs"]
+    let cli3 = blithub.config.parse_cli_args(args3)
+    assert cli3.repo == "owner/repo"
+    assert cli3.theme == "gruvbox"
+    assert cli3.poll_secs == .Some(0u64)
+    assert cli3.popout_view == "prs"
+
+    let args4: Vec<str> = ["--poll", "not-a-number"]
+    let cli4 = blithub.config.parse_cli_args(args4)
+    assert cli4.poll_secs is .None
+
+    let args5: Vec<str> = ["--repo"]
+    let cli5 = blithub.config.parse_cli_args(args5)
+    assert cli5.repo == ""
+}
+
+test "config save and load roundtrip through /tmp with cleanup" {
+    provide { std.sys.Host } {
+        let path = "/tmp/blithub-test-cfg.json"
+        std.sys.Fs.remove(path) ?? ()
+        let cfg = blithub.model.AppConfig {
+            repo: "acme/widgets"
+            theme_name: "gruvbox-warm"
+            density: "comfortable"
+            poll_enabled: false
+            poll_interval_secs: 45u64
+            pause_when_unfocused: false
+            adaptive_backoff: false
+            show_issues: false
+            show_prs: true
+            show_projects: false
+            split_left: 0.4
+            split_mid: 0.55
+            recent_repos: ["cli/cli", "acme/widgets"]
+        }
+        blithub.config.save_config(path, cfg) ?? ()
+        assert std.sys.Fs.exists(path) ?? false
+        let loaded = blithub.config.load_config(path)
+        assert loaded.repo == "acme/widgets"
+        assert loaded.theme_name == "gruvbox-warm"
+        assert loaded.density == "comfortable"
+        assert !loaded.poll_enabled
+        assert loaded.poll_interval_secs == 45u64
+        assert !loaded.pause_when_unfocused
+        assert !loaded.adaptive_backoff
+        assert !loaded.show_issues
+        assert loaded.show_prs
+        assert !loaded.show_projects
+        assert loaded.split_left == 0.4
+        assert loaded.split_mid == 0.55
+        assert loaded.recent_repos.len() == 2u64
+        assert loaded.recent_repos[0u64] == "cli/cli"
+
+        let missing = blithub.config.load_config("/tmp/blithub-test-cfg-missing.json")
+        assert missing.repo == ""
+        assert missing.theme_name == "obsidian-mint"
+
+        std.sys.Fs.remove(path) ?? ()
+        assert !(std.sys.Fs.exists(path) ?? true)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Backoff, polling math, themes, density
+// ---------------------------------------------------------------------------
+
+test "adaptive backoff thresholds and effective poll interval" {
+    assert blithub.model.rate_limit_pct(rl_with(5000u64)) == 100u64
+    assert blithub.model.rate_limit_pct(rl_with(2500u64)) == 50u64
+    assert blithub.model.rate_limit_pct(blithub.model.RateLimitInfo { limit: 0u64, remaining: 0u64 }) == 0u64
+
+    assert blithub.model.compute_backoff(rl_with(5000u64), true) is .Normal
+    assert blithub.model.compute_backoff(rl_with(1000u64), true) is .Normal // 20%
+    assert blithub.model.compute_backoff(rl_with(999u64), true) is .Slow2x // 19.98%
+    assert blithub.model.compute_backoff(rl_with(500u64), true) is .Slow2x // 10%
+    assert blithub.model.compute_backoff(rl_with(499u64), true) is .Slow4x // 9.98%
+    assert blithub.model.compute_backoff(rl_with(250u64), true) is .Slow4x // 5%
+    assert blithub.model.compute_backoff(rl_with(249u64), true) is .Paused // 4.98%
+    assert blithub.model.compute_backoff(rl_with(0u64), true) is .Paused
+
+    let low = rl_with(249u64)
+    assert blithub.model.compute_backoff(low, false) is .Normal
+    let cfg_on = blithub.model.PollConfig { enabled: true, interval_secs: 30u64, adaptive_backoff: true }
+    assert blithub.model.effective_poll_secs(cfg_on, rl_with(5000u64)) == 30u64
+    assert blithub.model.effective_poll_secs(cfg_on, rl_with(999u64)) == 60u64
+    assert blithub.model.effective_poll_secs(cfg_on, rl_with(499u64)) == 120u64
+    assert blithub.model.effective_poll_secs(cfg_on, low) == 0u64
+
+    let cfg_no_backoff = blithub.model.PollConfig { enabled: true, interval_secs: 30u64, adaptive_backoff: false }
+    assert blithub.model.effective_poll_secs(cfg_no_backoff, low) == 30u64
+    let cfg_disabled = blithub.model.PollConfig { enabled: false, interval_secs: 30u64, adaptive_backoff: true }
+    assert blithub.model.effective_poll_secs(cfg_disabled, rl_with(5000u64)) == 0u64
+}
+
+test "poll clamping and preset mapping" {
+    assert blithub.model.clamp_poll_secs(0u64) == 0u64
+    assert blithub.model.clamp_poll_secs(1u64) == 10u64
+    assert blithub.model.clamp_poll_secs(9u64) == 10u64
+    assert blithub.model.clamp_poll_secs(10u64) == 10u64
+    assert blithub.model.clamp_poll_secs(30u64) == 30u64
+    assert blithub.model.clamp_poll_secs(3600u64) == 3600u64
+    assert blithub.model.clamp_poll_secs(9999u64) == 3600u64
+
+    assert blithub.model.preset_for_secs(false, 30u64) is .Off
+    assert blithub.model.preset_for_secs(true, 15u64) is .Sec15
+    assert blithub.model.preset_for_secs(true, 30u64) is .Sec30
+    assert blithub.model.preset_for_secs(true, 60u64) is .Sec60
+    assert blithub.model.preset_for_secs(true, 120u64) is .Sec120
+    assert blithub.model.preset_for_secs(true, 300u64) is .Sec300
+    assert blithub.model.preset_for_secs(true, 45u64) is .Custom
+}
+
+test "theme cycling and slug roundtrip covers all six themes" {
+    let themes = blithub.theme.all_themes()
+    assert themes.len() == 6u64
+    assert blithub.theme.theme_from_slug("midnight") is .MidnightTokyo
+    assert blithub.theme.theme_from_slug("nord") is .NordFrost
+    assert blithub.theme.theme_from_slug("gruvbox") is .GruvboxWarm
+    assert blithub.theme.theme_from_slug("github") is .GitHubLight
+    assert blithub.theme.theme_from_slug("solarized") is .SolarizedLight
+    assert blithub.theme.theme_from_slug("unknown-theme") is .ObsidianMint
+
+    for i in 0..themes.len() {
+        let id = themes[i]
+        let slug = blithub.theme.theme_slug(id)
+        assert blithub.theme.theme_from_slug(slug) == id
+        assert blithub.theme.theme_from_slug(std.text.upper(slug)) == id
+        assert blithub.theme.theme_label(id).len() > 0u64
+    }
+    assert blithub.theme.kit_theme(.ObsidianMint) is .Dark
+    assert blithub.theme.kit_theme(.NordFrost) is .Dark
+    assert blithub.theme.kit_theme(.GitHubLight) is .Light
+    assert blithub.theme.kit_theme(.SolarizedLight) is .Light
+
+    let cur = blithub.theme.ThemeId.ObsidianMint
+    let seen = 0u64
+    for _ in 0..themes.len() {
+        cur = blithub.theme.next_theme(cur)
+        seen += 1u64
+    }
+    assert seen == 6u64
+    assert cur is .ObsidianMint
+    assert blithub.theme.next_theme(.ObsidianMint) is .MidnightTokyo
+    assert blithub.theme.next_theme(.MidnightTokyo) is .NordFrost
+    assert blithub.theme.next_theme(.NordFrost) is .GruvboxWarm
+    assert blithub.theme.next_theme(.GruvboxWarm) is .GitHubLight
+    assert blithub.theme.next_theme(.GitHubLight) is .SolarizedLight
+    assert blithub.theme.next_theme(.SolarizedLight) is .ObsidianMint
+}
+
+test "theme selection, cycling, and density toggle update state and save config" {
+    let s = sample_state()
+    assert s.density is .Compact
+    let a1 = dispatch(mut s, .ToggleDensity)
+    assert s.density is .Comfortable
+    assert a1 is .SaveConfig
+    let a2 = dispatch(mut s, .ToggleDensity)
+    assert s.density is .Compact
+    assert a2 is .SaveConfig
+    assert blithub.state.to_app_config(s).density == "compact"
+
+    let a3 = dispatch(mut s, .SelectTheme { theme: .NordFrost })
+    assert s.theme is .NordFrost
+    assert a3 is .SaveConfig
+    assert blithub.state.to_app_config(s).theme_name == "nord-frost"
+
+    let a4 = dispatch(mut s, .CycleTheme)
+    assert s.theme is .GruvboxWarm
+    assert a4 is .SaveConfig
+
+    s.density = .Comfortable
+    assert blithub.state.to_app_config(s).density == "comfortable"
+}
+
+// ---------------------------------------------------------------------------
+// Filters, search, and reducer
+// ---------------------------------------------------------------------------
+
+test "PR filters, presets, and search query match expected rows" {
+    let s = sample_state()
+    assert blithub.state.filtered_prs(s).len() == 2u64
+    s.pr_state = .Closed
+    let closed = blithub.state.filtered_prs(s)
+    assert closed.len() == 1u64 && closed[0u64].number == 9u64
+    s.pr_state = .All
+    assert blithub.state.filtered_prs(s).len() == 3u64
+
+    s.pr_state = .Open
+    s.pr_preset = .Mine
+    let mine = blithub.state.filtered_prs(s)
+    assert mine.len() == 1u64 && mine[0u64].number == 7u64
+    s.pr_preset = .Drafts
+    let drafts = blithub.state.filtered_prs(s)
+    assert drafts.len() == 1u64 && drafts[0u64].number == 8u64
+    s.pr_preset = .All
+
+    s.search_input.set("BUG")
+    let by_label = blithub.state.filtered_prs(s)
+    assert by_label.len() == 1u64 && by_label[0u64].number == 7u64
+    s.search_input.set("#8")
+    let by_num = blithub.state.filtered_prs(s)
+    assert by_num.len() == 1u64 && by_num[0u64].number == 8u64
+    s.search_input.set("alice")
+    let by_author = blithub.state.filtered_prs(s)
+    assert by_author.len() == 1u64 && by_author[0u64].number == 7u64
+    s.search_input.set("fix-login")
+    assert blithub.state.filtered_prs(s).len() == 1u64
+    s.search_input.set("no-such-pr")
+    assert blithub.state.filtered_prs(s).len() == 0u64
+
+    // Mine with no detected viewer behaves like All.
+    let s2 = sample_state()
+    s2.viewer_login = ""
+    s2.pr_preset = .Mine
+    assert blithub.state.filtered_prs(s2).len() == 2u64
+}
+
+test "Issue filters and project item search match expected rows" {
+    let s = sample_state()
+    assert blithub.state.filtered_issues(s).len() == 2u64
+    s.issue_state = .Closed
+    let closed = blithub.state.filtered_issues(s)
+    assert closed.len() == 1u64 && closed[0u64].number == 14u64
+    s.issue_state = .All
+    assert blithub.state.filtered_issues(s).len() == 3u64
+
+    s.search_input.set("CRASH")
+    let crash = blithub.state.filtered_issues(s)
+    assert crash.len() == 2u64
+    s.issue_state = .Open
+    let crash_open = blithub.state.filtered_issues(s)
+    assert crash_open.len() == 1u64 && crash_open[0u64].number == 12u64
+    s.search_input.set("docs")
+    let docs = blithub.state.filtered_issues(s)
+    assert docs.len() == 1u64 && docs[0u64].number == 13u64
+    s.search_input.set("carol")
+    let carol = blithub.state.filtered_issues(s)
+    assert carol.len() == 1u64 && carol[0u64].number == 12u64
+
+    s.search_input.set("")
+    assert blithub.state.filtered_project_items(s).len() == 2u64
+    s.search_input.set("high")
+    let high = blithub.state.filtered_project_items(s)
+    assert high.len() == 1u64 && high[0u64].number == 12u64
+    s.search_input.set("todo")
+    let todo = blithub.state.filtered_project_items(s)
+    assert todo.len() == 1u64 && todo[0u64].number == 7u64
+    s.search_input.set("pullrequest")
+    assert blithub.state.filtered_project_items(s).len() == 1u64
+    s.search_input.set("sprint")
+    assert blithub.state.filtered_project_items(s).len() == 2u64
+    s.search_input.set("#12")
+    assert blithub.state.filtered_project_items(s).len() == 1u64
+    s.search_input.set("nothing-here")
+    assert blithub.state.filtered_project_items(s).len() == 0u64
+}
+
+test "reducer dispatches refresh, detail, config, pop-out, and dock actions" {
+    let s = sample_state()
+
+    let action = dispatch(mut s, .RefreshNow)
+    assert action is .RefreshDashboard
+    assert s.loading_dashboard
+    assert s.last_error == ""
+
+    let a_pr = dispatch(mut s, .SelectPr { number: 7u64 })
+    assert a_pr is .LoadPrDetail { number: 7u64 }
+    assert s.loading_detail
+    match s.selected {
+        .Pr { number } => assert number == 7u64,
+        _ => assert false,
+    }
+
+    let a_issue = dispatch(mut s, .SelectIssue { number: 12u64 })
+    assert a_issue is .LoadIssueDetail { number: 12u64 }
+    assert s.loading_detail
+    match s.selected {
+        .Issue { number } => assert number == 12u64,
+        _ => assert false,
+    }
+
+    let a_proj = dispatch(mut s, .SelectProject { number: 3u64 })
+    assert a_proj is .LoadProjectItems { project_number: 3u64 }
+    assert s.loading_detail
+    assert s.selected_project_number == 3u64
+    assert s.project_items.len() == 0u64
+
+    let a_item = dispatch(mut s, .SelectProjectItem { index: 1u64 })
+    assert a_item is .None
+    assert !s.loading_detail
+    match s.selected {
+        .ProjectItem { index } => assert index == 1u64,
+        _ => assert false,
+    }
+
+    s.poll_custom_input.set("45")
+    let a_poll = dispatch(mut s, .ApplyCustomPoll)
+    assert a_poll is .SyncPollConfig
+    assert s.poll_cfg.enabled
+    assert s.poll_cfg.interval_secs == 45u64
+
+    let a_off = dispatch(mut s, .SetPollPreset { preset: .Off })
+    assert a_off is .SyncPollConfig
+    assert !s.poll_cfg.enabled
+    assert s.seconds_until_poll == 0u64
+    let a_15 = dispatch(mut s, .SetPollPreset { preset: .Sec15 })
+    assert a_15 is .SyncPollConfig
+    assert s.poll_cfg.enabled && s.poll_cfg.interval_secs == 15u64
+    assert s.seconds_until_poll == 15u64
+
+    let pause_before = s.poll_cfg.pause_when_unfocused
+    let a_pause = dispatch(mut s, .TogglePauseUnfocused)
+    assert a_pause is .SyncPollConfig
+    assert s.poll_cfg.pause_when_unfocused != pause_before
+    let backoff_before = s.poll_cfg.adaptive_backoff
+    let a_backoff = dispatch(mut s, .ToggleAdaptiveBackoff)
+    assert a_backoff is .SyncPollConfig
+    assert s.poll_cfg.adaptive_backoff != backoff_before
+
+    let a_pop_issues = dispatch(mut s, .PopOutPanel { panel: .Issues })
+    assert a_pop_issues is .SaveConfig
+    assert s.popped_issues && s.show_issues
+    let a_dock_issues = dispatch(mut s, .DockPanel { panel: .Issues })
+    assert a_dock_issues is .None
+    assert !s.popped_issues
+    let a_pop_prs = dispatch(mut s, .PopOutPanel { panel: .Prs })
+    assert a_pop_prs is .SaveConfig && s.popped_prs
+    let a_pop_projects = dispatch(mut s, .PopOutPanel { panel: .Projects })
+    assert a_pop_projects is .SaveConfig && s.popped_projects
+    let a_pop_detail = dispatch(mut s, .PopOutDetail)
+    assert a_pop_detail is .None && s.popped_detail
+    let a_dock_detail = dispatch(mut s, .DockDetail)
+    assert a_dock_detail is .None && !s.popped_detail
+
+    let a_toggle = dispatch(mut s, .TogglePanel { panel: .Projects })
+    assert a_toggle is .SaveConfig
+    assert !s.show_projects
+    let a_toggle_issues = dispatch(mut s, .TogglePanel { panel: .Issues })
+    assert a_toggle_issues is .SaveConfig
+    assert !s.show_issues
+
+    let a_split = dispatch(mut s, .DragSplitLeft { dx: 5.0 })
+    assert a_split is .SaveConfig
+    assert s.split_left == 0.70
+    let a_split2 = dispatch(mut s, .DragSplitLeft { dx: -5.0 })
+    assert a_split2 is .SaveConfig
+    assert s.split_left == 0.15
+    let a_split_mid = dispatch(mut s, .DragSplitMid { dx: 0.05 })
+    assert a_split_mid is .SaveConfig
+    assert s.split_mid > 0.35 && s.split_mid <= 0.70
+
+    let a_url = dispatch(mut s, .OpenExternalUrl { url: "https://github.com/acme/widgets/pull/7" })
+    match move a_url {
+        .OpenUrl { url } => assert url == "https://github.com/acme/widgets/pull/7",
+        _ => assert false,
+    }
+    let a_empty_url = dispatch(mut s, .OpenExternalUrl { url: "   " })
+    assert a_empty_url is .None
+
+    let a_modal = dispatch(mut s, .OpenModal { modal: .PollSettings })
+    assert a_modal is .None && s.active_modal is .PollSettings
+    let a_close_modal = dispatch(mut s, .CloseModal)
+    assert a_close_modal is .None && s.active_modal is .None
+}
+
+test "reducer handles repo submit, ticking, pause, and quit" {
+    let s = sample_state()
+    s.repo_input.set("not-a-repo")
+    let bad = dispatch(mut s, .SubmitRepo)
+    assert bad is .None
+    assert s.last_error.len() > 0u64
+
+    s.repo_input.set("cli/cli")
+    let good = dispatch(mut s, .SubmitRepo)
+    assert good is .RefreshDashboard
+    assert s.loading_dashboard
+    assert s.last_error == ""
+    match s.repo {
+        .Some(r) => {
+            assert r.owner == "cli"
+            assert r.name == "cli"
+        }
+        .None => assert false,
+    }
+
+    // Tick decrements the countdown, then refreshes at 1s.
+    s.seconds_until_poll = 2u64
+    let t1 = dispatch(mut s, .Tick)
+    assert t1 is .None
+    assert s.seconds_until_poll == 1u64
+    s.loading_dashboard = false
+    let t2 = dispatch(mut s, .Tick)
+    assert t2 is .RefreshDashboard
+    assert s.loading_dashboard
+    assert s.seconds_until_poll == s.poll_cfg.interval_secs
+
+    // Unfocused pause suppresses the refresh.
+    s.loading_dashboard = false
+    s.poll_cfg.pause_when_unfocused = true
+    s.window_focused = false
+    s.seconds_until_poll = 1u64
+    let paused = dispatch(mut s, .Tick)
+    assert paused is .None
+    assert !s.loading_dashboard
+    assert s.seconds_until_poll == 1u64
+
+    // Adaptive pause at under 5% remaining stops polling.
+    s.window_focused = true
+    s.poll_cfg.adaptive_backoff = true
+    s.rate_limit = rl_with(100u64)
+    let low_tick = dispatch(mut s, .Tick)
+    assert low_tick is .None
+    assert s.seconds_until_poll == 0u64
+
+    // Quit pushes a quit effect onto Cmds.
+    let cmds = ui.Cmds.new<blithub.state.Msg>()
+    let quit_action = blithub.state.apply_msg(mut s, .Quit, mut cmds)
+    assert quit_action is .None
+    assert !cmds.is_empty()
+}
+
+test "dashboard apply updates data, rate limit, and countdown" {
+    let s = sample_state()
+    s.loading_dashboard = true
+    s.last_error = "previous error"
+    let payload = blithub.model.DashboardPayload {
+        repo: blithub.model.RepoRef { owner: "cli", name: "cli" }
+        is_org: true
+        prs: []
+        issues: []
+        projects: []
+        selected_project_number: 0u64
+        project_items: []
+        rate_limit: blithub.model.RateLimitInfo {
+            limit: 5000u64
+            remaining: 4500u64
+            used: 500u64
+            cost: 3u64
+            reset_at: "2026-01-01T01:00:00Z"
+            known: true
+        }
+        fetched_at_ms: 123u64
+        warning: "partial"
+    }
+    blithub.state.apply_dashboard(mut s, move payload)
+    assert !s.loading_dashboard
+    assert s.last_error == ""
+    assert s.warning == "partial"
+    assert s.is_org
+    assert s.rate_limit.remaining == 4500u64
+    assert s.rate_limit.cost == 3u64
+    match s.repo {
+        .Some(r) => {
+            assert r.owner == "cli" && r.name == "cli"
+        }
+        .None => assert false,
+    }
+    assert s.repo_input.value == "cli/cli"
+    assert s.seconds_until_poll == s.poll_cfg.interval_secs
+}
+
+// ---------------------------------------------------------------------------
+// Multi-window integration
+// ---------------------------------------------------------------------------
+
+test "shell declares main plus popped-out windows and omits docked ones" {
+    let s = sample_state()
+    assert declared_window_count(s) == 1u64
+
+    s.popped_issues = true
+    assert declared_window_count(s) == 2u64
+    s.popped_issues = false
+
+    s.popped_prs = true
+    assert declared_window_count(s) == 2u64
+    s.popped_prs = false
+
+    s.popped_projects = true
+    assert declared_window_count(s) == 2u64
+    s.popped_projects = false
+
+    s.popped_detail = true
+    assert declared_window_count(s) == 2u64
+
+    s.popped_issues = true
+    s.popped_prs = true
+    s.popped_projects = true
+    assert declared_window_count(s) == 5u64
+
+    s.popped_issues = false
+    s.popped_prs = false
+    s.popped_projects = false
+    s.popped_detail = false
+    assert declared_window_count(s) == 1u64
+}
+
+test "headless Runner opens, pops out, and docks back windows" {
+    provide { ui.WindowHost } {
+        let r = ui.app.Runner.open_headless<blithub.state.WinId, blithub.state.Msg>(.Scale1x)
+        defer r.close()
+        r.set_quit_policy(.Explicit)
+        r.set_idle_wait_ms(0u64)
+
+        let s = sample_state()
+        assert r.next(mut s, blithub.shell, test_draw, test_update)
+
+        if ui.host_capabilities().is_empty() {
+            // This environment has no wgpu-native v29 renderer, so Runner records an open error
+            // instead of creating a headless surface. The declarative shell tests above still
+            // cover the pop-out/dock window set; verify the failure is surfaced cleanly here.
+            assert r.has_open_error(.Main)
+            assert !r.is_open(.Main)
+            assert r.open_error_count() > 0u64
+        } else {
+            assert r.is_open(.Main)
+            assert !r.is_open(.Issues)
+            assert !r.is_open(.Detail)
+
+            let cmds_issues = ui.Cmds.new<blithub.state.Msg>()
+            let _ = blithub.state.apply_msg(mut s, .PopOutPanel { panel: .Issues }, mut cmds_issues)
+            assert s.popped_issues
+            let _ = r.next(mut s, blithub.shell, test_draw, test_update)
+            assert r.is_open(.Main)
+            assert r.is_open(.Issues)
+            assert !r.is_open(.Detail)
+
+            let cmds_detail = ui.Cmds.new<blithub.state.Msg>()
+            let _ = blithub.state.apply_msg(mut s, .PopOutDetail, mut cmds_detail)
+            assert s.popped_detail
+            let _ = r.next(mut s, blithub.shell, test_draw, test_update)
+            assert r.is_open(.Issues)
+            assert r.is_open(.Detail)
+
+            let cmds_dock = ui.Cmds.new<blithub.state.Msg>()
+            let _ = blithub.state.apply_msg(mut s, .DockPanel { panel: .Issues }, mut cmds_dock)
+            assert !s.popped_issues
+            let _ = r.next(mut s, blithub.shell, test_draw, test_update)
+            assert !r.is_open(.Issues)
+            assert r.is_open(.Detail)
+            assert r.is_open(.Main)
+
+            let cmds_dock_detail = ui.Cmds.new<blithub.state.Msg>()
+            let _ = blithub.state.apply_msg(mut s, .DockDetail, mut cmds_dock_detail)
+            assert !s.popped_detail
+            let _ = r.next(mut s, blithub.shell, test_draw, test_update)
+            assert !r.is_open(.Detail)
+            assert r.is_open(.Main)
+        }
+    }
+}

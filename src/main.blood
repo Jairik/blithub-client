@@ -1,3 +1,401 @@
 namespace blithub
 
-pub fn main() -> u8 { 0u8 }
+priv fn print_out(s: str) -> bool needs { std.sys.Stdio } {
+    try {
+        std.sys.Stdio.write_out(s)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+priv fn print_err(s: str) -> bool needs { std.sys.Stdio } {
+    try {
+        std.sys.Stdio.write_err_bytes(s)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+priv fn usage_text() -> str {
+    let out = ""
+    out.push("BLithub-Client — native GitHub desktop client\n")
+    out.push("\n")
+    out.push("Usage:\n")
+    out.push("  blithub-client [options]\n")
+    out.push("\n")
+    out.push("Options:\n")
+    out.push("  -R, --repo <owner/repo>   Repository to show (default: detect from current git repo)\n")
+    out.push("  -t, --theme <slug>        Theme: obsidian-mint, midnight-tokyo, nord-frost, gruvbox-warm, github-light, solarized-light\n")
+    out.push("  -p, --poll <seconds>      Poll interval in seconds (0 disables polling; clamped to 10..3600)\n")
+    out.push("  -w, --window <view>       Open a panel popped out: issues | prs | projects | detail\n")
+    out.push("      --smoke-fetch         Fetch the dashboard once via gh, print a summary line, and exit\n")
+    out.push("  -h, --help                Show this help and exit\n")
+    out
+}
+
+priv fn has_raw_flag(args: Vec<str>, flag: str) -> bool {
+    for a in args {
+        if a == flag { return true }
+    }
+    false
+}
+
+priv fn copy_poll_cfg(cfg: blithub.model.PollConfig) -> blithub.model.PollConfig {
+    blithub.model.PollConfig {
+        enabled: cfg.enabled
+        interval_secs: cfg.interval_secs
+        pause_when_unfocused: cfg.pause_when_unfocused
+        adaptive_backoff: cfg.adaptive_backoff
+    }
+}
+
+priv fn apply_rate_limit(mut s: blithub.state.State, move rl: Option<blithub.model.RateLimitInfo>) {
+    match move rl {
+        .Some(r) => {
+            s.rate_limit = r
+            s.seconds_until_poll = blithub.model.effective_poll_secs(s.poll_cfg, s.rate_limit)
+        }
+        .None => {}
+    }
+}
+
+priv fn apply_worker_event(mut s: blithub.state.State, move ev: blithub.poller.WorkerEvent) -> Option<blithub.poller.WorkerCmd> {
+    match move ev {
+        .PollStarted => {
+            if s.repo.is_some() {
+                s.loading_dashboard = true
+            }
+            .None
+        }
+        .RepoDetected { repo } => {
+            let key = "${repo.owner}/${repo.name}"
+            s.repo = .Some(repo)
+            s.repo_input.set(key)
+            s.last_error = ""
+            s.loading_dashboard = true
+            let eff = blithub.model.effective_poll_secs(s.poll_cfg, s.rate_limit)
+            if !s.poll_cfg.enabled || eff == 0u64 {
+                match s.repo.clone() {
+                    .Some(r) => .Some(blithub.poller.WorkerCmd.FetchDashboard {
+                        repo: r
+                        pr_state: s.pr_state
+                        issue_state: s.issue_state
+                        selected_project_number: s.selected_project_number
+                    }),
+                    .None => .None,
+                }
+            } else {
+                .None
+            }
+        }
+        .ViewerDetected { login } => {
+            s.viewer_login = login
+            .None
+        }
+        .DashboardLoaded { payload } => {
+            blithub.state.apply_dashboard(mut s, move payload)
+            s.loading_dashboard = false
+            .None
+        }
+        .PrDetailLoaded { detail, rate_limit } => {
+            s.pr_detail = .Some(detail)
+            s.issue_detail = .None
+            s.loading_detail = false
+            s.last_error = ""
+            apply_rate_limit(mut s, move rate_limit)
+            .None
+        }
+        .IssueDetailLoaded { detail, rate_limit } => {
+            s.issue_detail = .Some(detail)
+            s.pr_detail = .None
+            s.loading_detail = false
+            s.last_error = ""
+            apply_rate_limit(mut s, move rate_limit)
+            .None
+        }
+        .ProjectItemsLoaded { project_number, items, rate_limit } => {
+            if s.selected_project_number == project_number {
+                s.project_items = items
+            }
+            s.loading_detail = false
+            s.last_error = ""
+            apply_rate_limit(mut s, move rate_limit)
+            .None
+        }
+        .FetchFailed { message, rate_limited } => {
+            let _ = rate_limited
+            s.last_error = message
+            s.loading_dashboard = false
+            s.loading_detail = false
+            .None
+        }
+    }
+}
+
+pub fn shell(s: blithub.state.State, mut sh: ui.app.Shell<blithub.state.WinId, blithub.state.Msg>) {
+    let title = match s.repo {
+        .Some(r) => "BLithub — ${r.owner}/${r.name}",
+        .None => "BLithub",
+    }
+    let kt = blithub.theme.kit_theme(s.theme)
+    sh.window_with(.Main, title, ui.app.WindowSpec {
+        kind: .Standard {
+            initial_size: ui.app.Size.new(1360.0, 820.0)
+            min: .Some(ui.app.Size.new(860.0, 520.0))
+        }
+        theme: kt
+    })
+    sh.on_close(.Quit)
+    sh.every("drain", std.time.millis(100), .DrainEvents)
+    sh.every("tick", std.time.seconds(1), .Tick)
+
+    if s.popped_issues {
+        sh.window_with(.Issues, "BLithub — Issues", ui.app.WindowSpec {
+            kind: .Standard { initial_size: ui.app.Size.new(640.0, 720.0) }
+            theme: kt
+        })
+        sh.on_close(.DockPanel { panel: .Issues })
+    }
+    if s.popped_prs {
+        sh.window_with(.Prs, "BLithub — Pull Requests", ui.app.WindowSpec {
+            kind: .Standard { initial_size: ui.app.Size.new(680.0, 720.0) }
+            theme: kt
+        })
+        sh.on_close(.DockPanel { panel: .Prs })
+    }
+    if s.popped_projects {
+        sh.window_with(.Projects, "BLithub — Projects", ui.app.WindowSpec {
+            kind: .Standard { initial_size: ui.app.Size.new(640.0, 720.0) }
+            theme: kt
+        })
+        sh.on_close(.DockPanel { panel: .Projects })
+    }
+    if s.popped_detail {
+        sh.window_with(.Detail, "BLithub — Detail", ui.app.WindowSpec {
+            kind: .Standard { initial_size: ui.app.Size.new(760.0, 720.0) }
+            theme: kt
+        })
+        sh.on_close(.DockDetail)
+    }
+}
+
+priv fn run_smoke_fetch(cli: blithub.config.CliArgs) -> u8 needs { std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    let requested = std.text.trim(cli.repo)
+    let parsed: Option<blithub.model.RepoRef> = if requested.len() > 0 {
+        blithub.model.parse_repo_ref(requested)
+    } else {
+        blithub.gh.detect_current_repo()
+    }
+    let repo = match parsed {
+        .Some(r) => r,
+        .None => {
+            if requested.len() > 0 {
+                let _ = print_err("blithub: invalid --repo value \"$requested\" (expected owner/repo)\n")
+            } else {
+                let _ = print_err("blithub: no repository specified and none detected from the current directory; use --repo owner/repo\n")
+            }
+            return 1u8
+        }
+    }
+    let payload = try {
+        blithub.gh.fetch_dashboard(repo, .Open, .Open, 0u64)?
+    } catch {
+        blithub.gh.GhError { message, rate_limited } => {
+            let suffix = if rate_limited { " (rate limited)" } else { "" }
+            let _ = print_err("blithub: smoke-fetch failed for ${repo.owner}/${repo.name}: $message$suffix\n")
+            return 1u8
+        }
+    }
+    let rl = payload.rate_limit
+    let line = "blithub smoke-fetch repo=${repo.owner}/${repo.name} prs=${payload.prs.len()} issues=${payload.issues.len()} projects=${payload.projects.len()} rate_remaining=${rl.remaining} rate_limit=${rl.limit} cost=${rl.cost}\n"
+    let _ = print_out(line)
+    if payload.warning.len() > 0 {
+        let _ = print_err("blithub: warning: ${payload.warning}\n")
+    }
+    0u8
+}
+
+priv fn run_app(move initial_state: blithub.state.State) -> u8 needs { ui.WindowHost, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
+    let cmd_ch = std.sync.Channel.new<blithub.poller.WorkerCmd>(32u64)
+    let ev_ch = std.sync.Channel.new<blithub.poller.WorkerEvent>(32u64)
+    let state = move initial_state
+    let worker_repo = state.repo.clone()
+    let worker_poll = copy_poll_cfg(state.poll_cfg)
+
+    let code = scope {
+        let worker = fork {
+            blithub.poller.run_worker(cmd_ch, ev_ch, worker_repo, worker_poll)
+        }
+
+        match state.repo.clone() {
+            .Some(r) => {
+                state.loading_dashboard = true
+                let _ = std.sync.Channel.try_send(cmd_ch, blithub.poller.WorkerCmd.FetchDashboard {
+                    repo: r
+                    pr_state: state.pr_state
+                    issue_state: state.issue_state
+                    selected_project_number: state.selected_project_number
+                })
+            }
+            .None => {
+                let _ = std.sync.Channel.try_send(cmd_ch, blithub.poller.WorkerCmd.DetectDefaults)
+            }
+        }
+
+        let r = ui.app.Runner.open<blithub.state.WinId, blithub.state.Msg>()
+        defer r.close()
+        r.set_quit_policy(.Explicit)
+
+        let result = 0u8
+        let running = true
+        let opened = false
+        while running {
+            let keep_going = r.next(
+                mut state,
+                shell,
+                blithub.ui_panels.draw_window,
+                |mut s, move msg, mut cmds| {
+                    match move msg {
+                        .DrainEvents => {
+                            let pending: Option<blithub.poller.WorkerCmd> = .None
+                            while true {
+                                match std.sync.Channel.try_recv(ev_ch) {
+                                    .Ok(ev) => {
+                                        match apply_worker_event(mut s, move ev) {
+                                            .Some(cmd) => pending = .Some(cmd),
+                                            .None => {}
+                                        }
+                                    }
+                                    .Err { .. } => break,
+                                }
+                            }
+                            if pending is .Some(cmd) {
+                                let _ = std.sync.Channel.try_send(cmd_ch, move cmd)
+                            }
+                        }
+                        other => {
+                            let action = blithub.state.apply_msg(mut s, move other, mut cmds)
+                            match move action {
+                                .None => {}
+                                .RefreshDashboard => {
+                                    match s.repo.clone() {
+                                        .Some(repo) => {
+                                            let _ = std.sync.Channel.try_send(cmd_ch, blithub.poller.WorkerCmd.FetchDashboard {
+                                                repo
+                                                pr_state: s.pr_state
+                                                issue_state: s.issue_state
+                                                selected_project_number: s.selected_project_number
+                                            })
+                                        }
+                                        .None => {}
+                                    }
+                                }
+                                .LoadPrDetail { number } => {
+                                    match s.repo.clone() {
+                                        .Some(repo) => {
+                                            let _ = std.sync.Channel.try_send(cmd_ch, blithub.poller.WorkerCmd.FetchPrDetail { repo, number })
+                                        }
+                                        .None => {}
+                                    }
+                                }
+                                .LoadIssueDetail { number } => {
+                                    match s.repo.clone() {
+                                        .Some(repo) => {
+                                            let _ = std.sync.Channel.try_send(cmd_ch, blithub.poller.WorkerCmd.FetchIssueDetail { repo, number })
+                                        }
+                                        .None => {}
+                                    }
+                                }
+                                .LoadProjectItems { project_number } => {
+                                    match s.repo.clone() {
+                                        .Some(repo) => {
+                                            let owner = repo.owner.clone()
+                                            let _ = std.sync.Channel.try_send(cmd_ch, blithub.poller.WorkerCmd.FetchProjectItems {
+                                                owner
+                                                is_org: s.is_org
+                                                project_number
+                                            })
+                                        }
+                                        .None => {}
+                                    }
+                                }
+                                .SyncPollConfig => {
+                                    let cfg = copy_poll_cfg(s.poll_cfg)
+                                    let _ = std.sync.Channel.try_send(cmd_ch, blithub.poller.WorkerCmd.UpdatePollConfig { cfg })
+                                }
+                                .SaveConfig => {
+                                    if s.config_path.len() > 0 {
+                                        let saved = try {
+                                            blithub.config.save_config(s.config_path, blithub.state.to_app_config(s))?
+                                            true
+                                        } catch {
+                                            std.sys.IoError { .. } => false
+                                        }
+                                        if !saved {
+                                            s.last_error = "Failed to save config"
+                                        }
+                                    }
+                                }
+                                .OpenUrl { url } => {
+                                    let _ = blithub.config.open_url_in_browser(url)
+                                }
+                            }
+                        }
+                    }
+                },
+            )
+            if !keep_going {
+                running = false
+                break
+            }
+            if !opened {
+                if r.has_open_error(.Main) {
+                    let _ = print_err(
+                        "blithub: failed to open a native window. Native windows require a Wayland or X11 display and the wgpu-native v29 renderer.\n"
+                    )
+                    let _ = print_err(
+                        "blithub: use `blithub-client --smoke-fetch --repo owner/repo` for headless CLI verification.\n"
+                    )
+                    result = 2u8
+                    running = false
+                    break
+                }
+                if r.is_open(.Main) {
+                    opened = true
+                }
+            }
+        }
+
+        let _ = std.sync.Channel.try_send(cmd_ch, blithub.poller.WorkerCmd.Stop)
+        let _ = std.tasks.Task.join(move worker)
+        std.sync.Channel.release(move cmd_ch)
+        std.sync.Channel.release(move ev_ch)
+        result
+    }
+    code
+}
+
+priv fn cli_dispatch() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
+    let args = std.os.args()
+    let cli = blithub.config.parse_cli_args(args)
+    if cli.show_help {
+        let _ = print_out(usage_text())
+        return 0u8
+    }
+    if has_raw_flag(args, "--smoke-fetch") {
+        return run_smoke_fetch(cli)
+    }
+
+    let cfg_path = blithub.config.config_path()
+    let cfg = blithub.config.load_config(cfg_path)
+    let state = blithub.state.init_state(cfg, cli, cfg_path)
+    run_app(move state)
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, std.sys.Host, std.tasks.PoolTasks } {
+        cli_dispatch()
+    }
+}
