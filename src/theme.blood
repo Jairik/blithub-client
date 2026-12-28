@@ -1,0 +1,486 @@
+namespace blithub.theme
+
+@derive(Copy, Eq)
+pub enum ThemeId {
+    ObsidianMint
+    MidnightTokyo
+    NordFrost
+    GruvboxWarm
+    GitHubLight
+    SolarizedLight
+}
+
+pub fn all_themes() -> Vec<ThemeId> {
+    let v: Vec<ThemeId> = []
+    v.push(.ObsidianMint)
+    v.push(.MidnightTokyo)
+    v.push(.NordFrost)
+    v.push(.GruvboxWarm)
+    v.push(.GitHubLight)
+    v.push(.SolarizedLight)
+    v
+}
+
+pub fn theme_slug(id: ThemeId) -> str {
+    match id {
+        .ObsidianMint => "obsidian-mint"
+        .MidnightTokyo => "midnight-tokyo"
+        .NordFrost => "nord-frost"
+        .GruvboxWarm => "gruvbox-warm"
+        .GitHubLight => "github-light"
+        .SolarizedLight => "solarized-light"
+    }
+}
+
+pub fn theme_label(id: ThemeId) -> str {
+    match id {
+        .ObsidianMint => "Obsidian Mint"
+        .MidnightTokyo => "Midnight Tokyo"
+        .NordFrost => "Nord Frost"
+        .GruvboxWarm => "Gruvbox Warm"
+        .GitHubLight => "GitHub Light"
+        .SolarizedLight => "Solarized Light"
+    }
+}
+
+pub fn theme_from_slug(s: str) -> ThemeId {
+    let t = std.text.trim(std.text.lower(s))
+    if t == "midnight-tokyo" || t == "midnight" { .MidnightTokyo }
+    else if t == "nord-frost" || t == "nord" { .NordFrost }
+    else if t == "gruvbox-warm" || t == "gruvbox" { .GruvboxWarm }
+    else if t == "github-light" || t == "github" { .GitHubLight }
+    else if t == "solarized-light" || t == "solarized" { .SolarizedLight }
+    else { .ObsidianMint }
+}
+
+pub fn next_theme(id: ThemeId) -> ThemeId {
+    match id {
+        .ObsidianMint => .MidnightTokyo
+        .MidnightTokyo => .NordFrost
+        .NordFrost => .GruvboxWarm
+        .GruvboxWarm => .GitHubLight
+        .GitHubLight => .SolarizedLight
+        .SolarizedLight => .ObsidianMint
+    }
+}
+
+pub fn kit_theme(id: ThemeId) -> ui.tokens.Theme {
+    match id {
+        .ObsidianMint => .Dark
+        .MidnightTokyo => .Dark
+        .NordFrost => .Dark
+        .GruvboxWarm => .Dark
+        .GitHubLight => .Light
+        .SolarizedLight => .Light
+    }
+}
+
+@derive(Copy)
+pub struct Palette {
+    pub bg: ui.Color
+    pub surface: ui.Color
+    pub surface_raised: ui.Color
+    pub surface_sunken: ui.Color
+    pub toolbar_bg: ui.Color
+    pub border: ui.Color
+    pub border_focus: ui.Color
+    pub text: ui.Color
+    pub text_muted: ui.Color
+    pub text_subtle: ui.Color
+    pub accent: ui.Color
+    pub accent_hover: ui.Color
+    pub accent_text: ui.Color
+    pub ok: ui.Color
+    pub warn: ui.Color
+    pub danger: ui.Color
+    pub merged: ui.Color
+    pub draft: ui.Color
+    pub info: ui.Color
+    pub row_hover: ui.Color
+    pub row_selected: ui.Color
+    pub badge_bg: ui.Color
+    pub scrim: ui.Color
+}
+
+priv fn hex(rgb: u32) -> ui.Color {
+    ui.Color.from_rgb(rgb, 1.0)
+}
+
+priv fn hexa(rgb: u32, a: f32) -> ui.Color {
+    ui.Color.from_rgb(rgb, a)
+}
+
+pub fn palette(id: ThemeId) -> Palette {
+    match id {
+        .ObsidianMint => Palette {
+            bg: hex(0x0b0f10)
+            surface: hex(0x12181a)
+            surface_raised: hex(0x1a2326)
+            surface_sunken: hex(0x080b0c)
+            toolbar_bg: hex(0x0f1517)
+            border: hex(0x243034)
+            border_focus: hex(0x3ddc97)
+            text: hex(0xe6f1ee)
+            text_muted: hex(0x9fb3ae)
+            text_subtle: hex(0x6f827e)
+            accent: hex(0x3ddc97)
+            accent_hover: hex(0x5ee8ab)
+            accent_text: hex(0x06251a)
+            ok: hex(0x3ddc97)
+            warn: hex(0xf2c14e)
+            danger: hex(0xff6b6b)
+            merged: hex(0xa78bfa)
+            draft: hex(0x8b9a97)
+            info: hex(0x5cc8ff)
+            row_hover: hex(0x162024)
+            row_selected: hex(0x1b2c2a)
+            badge_bg: hex(0x1f2a2d)
+            scrim: hexa(0x000000, 0.6)
+        }
+        .MidnightTokyo => Palette {
+            bg: hex(0x0f0e17)
+            surface: hex(0x16161e)
+            surface_raised: hex(0x1f2029)
+            surface_sunken: hex(0x0b0a11)
+            toolbar_bg: hex(0x12111a)
+            border: hex(0x2a2b3a)
+            border_focus: hex(0x7aa2f7)
+            text: hex(0xe4e6f1)
+            text_muted: hex(0xa3a8c3)
+            text_subtle: hex(0x767b96)
+            accent: hex(0x7aa2f7)
+            accent_hover: hex(0x9ab8ff)
+            accent_text: hex(0x0a1024)
+            ok: hex(0x9ece6a)
+            warn: hex(0xe0af68)
+            danger: hex(0xf7768e)
+            merged: hex(0xbb9af7)
+            draft: hex(0x7d82a0)
+            info: hex(0x7dcfff)
+            row_hover: hex(0x1c1d29)
+            row_selected: hex(0x212a45)
+            badge_bg: hex(0x232436)
+            scrim: hexa(0x000000, 0.6)
+        }
+        .NordFrost => Palette {
+            bg: hex(0x2e3440)
+            surface: hex(0x3b4252)
+            surface_raised: hex(0x434c5e)
+            surface_sunken: hex(0x272c36)
+            toolbar_bg: hex(0x333a47)
+            border: hex(0x4c566a)
+            border_focus: hex(0x88c0d0)
+            text: hex(0xeceff4)
+            text_muted: hex(0xb8c1d1)
+            text_subtle: hex(0x8a95aa)
+            accent: hex(0x88c0d0)
+            accent_hover: hex(0x9fd3e0)
+            accent_text: hex(0x19242b)
+            ok: hex(0xa3be8c)
+            warn: hex(0xebcb8b)
+            danger: hex(0xbf616a)
+            merged: hex(0xb48ead)
+            draft: hex(0x7c869b)
+            info: hex(0x81a1c1)
+            row_hover: hex(0x3f4858)
+            row_selected: hex(0x46586e)
+            badge_bg: hex(0x434c5e)
+            scrim: hexa(0x000000, 0.6)
+        }
+        .GruvboxWarm => Palette {
+            bg: hex(0x1d2021)
+            surface: hex(0x282828)
+            surface_raised: hex(0x32302f)
+            surface_sunken: hex(0x17191a)
+            toolbar_bg: hex(0x222425)
+            border: hex(0x3c3836)
+            border_focus: hex(0xfabd2f)
+            text: hex(0xfbf1c7)
+            text_muted: hex(0xbdae93)
+            text_subtle: hex(0x928374)
+            accent: hex(0xfabd2f)
+            accent_hover: hex(0xfcd35a)
+            accent_text: hex(0x2b2104)
+            ok: hex(0xb8bb26)
+            warn: hex(0xfe8019)
+            danger: hex(0xfb4934)
+            merged: hex(0xd3869b)
+            draft: hex(0xa89984)
+            info: hex(0x83a598)
+            row_hover: hex(0x32302f)
+            row_selected: hex(0x433f39)
+            badge_bg: hex(0x3c3836)
+            scrim: hexa(0x000000, 0.6)
+        }
+        .GitHubLight => Palette {
+            bg: hex(0xffffff)
+            surface: hex(0xf6f8fa)
+            surface_raised: hex(0xffffff)
+            surface_sunken: hex(0xeaeef2)
+            toolbar_bg: hex(0xf6f8fa)
+            border: hex(0xd0d7de)
+            border_focus: hex(0x0969da)
+            text: hex(0x1f2328)
+            text_muted: hex(0x57606a)
+            text_subtle: hex(0x6e7781)
+            accent: hex(0x0969da)
+            accent_hover: hex(0x0550ae)
+            accent_text: hex(0xffffff)
+            ok: hex(0x1a7f37)
+            warn: hex(0x9a6700)
+            danger: hex(0xcf222e)
+            merged: hex(0x8250df)
+            draft: hex(0x6e7781)
+            info: hex(0x0969da)
+            row_hover: hex(0xf3f4f6)
+            row_selected: hex(0xddf4ff)
+            badge_bg: hex(0xeaeef2)
+            scrim: hexa(0x1f2328, 0.5)
+        }
+        .SolarizedLight => Palette {
+            bg: hex(0xfdf6e3)
+            surface: hex(0xeee8d5)
+            surface_raised: hex(0xfffbf0)
+            surface_sunken: hex(0xe4ddc8)
+            toolbar_bg: hex(0xeee8d5)
+            border: hex(0xd3cbb8)
+            border_focus: hex(0x268bd2)
+            text: hex(0x073642)
+            text_muted: hex(0x586e75)
+            text_subtle: hex(0x657b83)
+            accent: hex(0x268bd2)
+            accent_hover: hex(0x1a6fb0)
+            accent_text: hex(0xffffff)
+            ok: hex(0x859900)
+            warn: hex(0xb58900)
+            danger: hex(0xdc322f)
+            merged: hex(0x6c71c4)
+            draft: hex(0x657b83)
+            info: hex(0x2aa198)
+            row_hover: hex(0xf2ebd8)
+            row_selected: hex(0xd9e8f2)
+            badge_bg: hex(0xe4ddc8)
+            scrim: hexa(0x073642, 0.45)
+        }
+    }
+}
+
+@derive(Copy)
+pub struct DensityMetrics {
+    pub row_pad_y: f32
+    pub row_pad_x: f32
+    pub gap: f32
+    pub font_body: f32
+    pub font_title: f32
+    pub font_meta: f32
+    pub header_h: f32
+    pub toolbar_h: f32
+}
+
+pub fn metrics(d: blithub.model.Density) -> DensityMetrics {
+    match d {
+        .Compact => DensityMetrics {
+            row_pad_y: 6.0
+            row_pad_x: 10.0
+            gap: 4.0
+            font_body: 12.0
+            font_title: 13.0
+            font_meta: 10.5
+            header_h: 34.0
+            toolbar_h: 40.0
+        }
+        .Comfortable => DensityMetrics {
+            row_pad_y: 11.0
+            row_pad_x: 14.0
+            gap: 7.0
+            font_body: 13.5
+            font_title: 15.0
+            font_meta: 11.5
+            header_h: 42.0
+            toolbar_h: 48.0
+        }
+    }
+}
+
+pub fn panel_style(p: Palette, m: DensityMetrics) -> ui.Style {
+    ui.Style {
+        bg: .Some(p.surface)
+        border: .Some(p.border)
+        border_w: 1.0
+        radius: 8.0
+        pad: ui.Insets.all(m.gap * 2.0)
+        color: .Some(p.text)
+    }
+}
+
+pub fn panel_header_style(p: Palette, m: DensityMetrics) -> ui.Style {
+    ui.Style {
+        bg: .Some(p.surface_raised)
+        border: .Some(p.border)
+        border_w: 1.0
+        radius: 6.0
+        pad: ui.Insets.xy(m.row_pad_x, m.row_pad_y)
+        color: .Some(p.text)
+        font: ui.Font.sized(m.font_title, ui.FACE_SEMIBOLD)
+    }
+}
+
+pub fn toolbar_style(p: Palette, m: DensityMetrics) -> ui.Style {
+    ui.Style {
+        bg: .Some(p.toolbar_bg)
+        border: .Some(p.border)
+        border_w: 1.0
+        pad: ui.Insets.xy(m.row_pad_x, m.row_pad_y)
+        color: .Some(p.text)
+        font: ui.Font.sized(m.font_body, ui.FACE_MEDIUM)
+    }
+}
+
+pub fn status_bar_style(p: Palette, m: DensityMetrics) -> ui.Style {
+    ui.Style {
+        bg: .Some(p.surface_sunken)
+        border: .Some(p.border)
+        border_w: 1.0
+        pad: ui.Insets.xy(m.row_pad_x, m.row_pad_y)
+        color: .Some(p.text_muted)
+        font: ui.Font.sized(m.font_meta, ui.FACE_REGULAR)
+    }
+}
+
+pub fn row_style(p: Palette, m: DensityMetrics, hovered: bool, selected: bool) -> ui.Style {
+    let bg = if selected { p.row_selected }
+        else if hovered { p.row_hover }
+        else { p.surface }
+    ui.Style {
+        bg: .Some(bg)
+        hover_bg: .Some(p.row_hover)
+        pressed_bg: .Some(p.row_selected)
+        border: .Some(if selected { p.border_focus } else { p.border })
+        border_w: 1.0
+        radius: 6.0
+        pad: ui.Insets.xy(m.row_pad_x, m.row_pad_y)
+        color: .Some(p.text)
+        font: ui.Font.sized(m.font_body, ui.FACE_REGULAR)
+    }
+}
+
+pub fn pill_style(p: Palette, tone: ui.Color) -> ui.Style {
+    ui.Style {
+        bg: .Some(ui.Color.over_srgb(p.badge_bg, tone, 0.18))
+        border: .Some(ui.Color.over_srgb(p.badge_bg, tone, 0.45))
+        border_w: 1.0
+        radius: 999.0
+        corners: .Capsule
+        pad: ui.Insets.xy(8.0, 2.0)
+        color: .Some(tone)
+        font: ui.Font.sized(10.5, ui.FACE_MEDIUM)
+    }
+}
+
+pub fn button_style(p: Palette, primary: bool) -> ui.Style {
+    if primary {
+        ui.Style {
+            bg: .Some(p.accent)
+            hover_bg: .Some(p.accent_hover)
+            pressed_bg: .Some(p.accent_hover)
+            border: .Some(p.accent)
+            border_w: 1.0
+            radius: 6.0
+            pad: ui.Insets.xy(12.0, 6.0)
+            color: .Some(p.accent_text)
+            hover_color: .Some(p.accent_text)
+            pressed_color: .Some(p.accent_text)
+            font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD)
+        }
+    } else {
+        ui.Style {
+            bg: .Some(p.surface_raised)
+            hover_bg: .Some(p.row_hover)
+            pressed_bg: .Some(p.row_selected)
+            border: .Some(p.border)
+            hover_border: .Some(p.border_focus)
+            border_w: 1.0
+            radius: 6.0
+            pad: ui.Insets.xy(12.0, 6.0)
+            color: .Some(p.text)
+            hover_color: .Some(p.text)
+            font: ui.Font.sized(12.0, ui.FACE_MEDIUM)
+        }
+    }
+}
+
+pub fn modal_backdrop_style() -> ui.Style {
+    ui.Style {
+        overlay: true
+        blocks_input: true
+        bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, 0.55))
+    }
+}
+
+pub fn modal_card_style(p: Palette, m: DensityMetrics) -> ui.Style {
+    ui.Style {
+        bg: .Some(p.surface_raised)
+        border: .Some(p.border)
+        border_w: 1.0
+        radius: 10.0
+        pad: ui.Insets.all(m.gap * 3.0)
+        color: .Some(p.text)
+        font: ui.Font.sized(m.font_body, ui.FACE_REGULAR)
+        shadow_blur: 24.0
+        shadow_dy: 8.0
+        shadow_alpha: 0.35
+    }
+}
+
+pub fn divider_style(p: Palette) -> ui.Style {
+    ui.Style {
+        bg: .Some(p.border)
+        border_w: 0.0
+    }
+}
+
+priv fn hex_digit(b: u8) -> Option<u64> {
+    if b >= '0' && b <= '9' { .Some((b - '0').to_u64()) }
+    else if b >= 'a' && b <= 'f' { .Some(10u64 + (b - 'a').to_u64()) }
+    else if b >= 'A' && b <= 'F' { .Some(10u64 + (b - 'A').to_u64()) }
+    else { .None }
+}
+
+priv fn hex_byte(s: str, at: u64) -> Option<u8> {
+    let hi = hex_digit(std.text.byte(s, at))
+    let lo = hex_digit(std.text.byte(s, at + 1))
+    if hi is .Some(h) && lo is .Some(l) {
+        .Some((h * 16 + l).to_u8())
+    } else {
+        .None
+    }
+}
+
+pub fn parse_hex_color(hex: str, fallback: ui.Color) -> ui.Color {
+    let s = std.text.trim(hex)
+    let n = s.len()
+    let start = if n > 0 && std.text.byte(s, 0) == '#' { 1u64 } else { 0u64 }
+    let d = n - start
+    if d == 6 {
+        let r = hex_byte(s, start)
+        let g = hex_byte(s, start + 2)
+        let b = hex_byte(s, start + 4)
+        if r is .Some(rv) && g is .Some(gv) && b is .Some(bv) {
+            return ui.Color.srgb(rv, gv, bv, 1.0)
+        }
+        return fallback
+    }
+    if d == 3 {
+        let r0 = hex_digit(std.text.byte(s, start))
+        let g0 = hex_digit(std.text.byte(s, start + 1))
+        let b0 = hex_digit(std.text.byte(s, start + 2))
+        if r0 is .Some(rv) && g0 is .Some(gv) && b0 is .Some(bv) {
+            let r = (rv * 17).to_u8()
+            let g = (gv * 17).to_u8()
+            let b = (bv * 17).to_u8()
+            return ui.Color.srgb(r, g, b, 1.0)
+        }
+        return fallback
+    }
+    fallback
+}

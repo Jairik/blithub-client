@@ -1,0 +1,4 @@
+.blood-store/
+target/
+blithub-client
+*.o

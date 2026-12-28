@@ -1,0 +1,130 @@
+namespace blithub.config
+
+pub struct CliArgs {
+    pub repo: str = ""
+    pub theme: str = ""
+    pub poll_secs: Option<u64> = .None
+    pub popout_view: str = ""
+    pub show_help: bool = false
+}
+
+pub fn parse_cli_args(args: Vec<str>) -> CliArgs {
+    let out = CliArgs {}
+    let i = 0u64
+    while i < args.len() {
+        let a = args[i]
+        if a == "--help" || a == "-h" {
+            out.show_help = true
+            i += 1
+        } else if a == "--repo" || a == "-R" {
+            if i + 1 < args.len() {
+                out.repo = args[i + 1].clone()
+                i += 2
+            } else {
+                i += 1
+            }
+        } else if a == "--theme" || a == "-t" {
+            if i + 1 < args.len() {
+                out.theme = args[i + 1].clone()
+                i += 2
+            } else {
+                i += 1
+            }
+        } else if a == "--poll" || a == "-p" {
+            if i + 1 < args.len() {
+                let parsed: Option<u64> = try {
+                    .Some(std.text.parse_u64(std.text.trim(args[i + 1]))?)
+                } catch {
+                    std.Malformed { .. } => Option<u64>.None,
+                    std.Overflow { .. } => Option<u64>.None,
+                }
+                if parsed is .Some(v) {
+                    out.poll_secs = .Some(blithub.model.clamp_poll_secs(v))
+                }
+                i += 2
+            } else {
+                i += 1
+            }
+        } else if a == "--window" || a == "-w" {
+            if i + 1 < args.len() {
+                out.popout_view = args[i + 1].clone()
+                i += 2
+            } else {
+                i += 1
+            }
+        } else if std.text.starts_with(a, "--repo=") {
+            out.repo = a[7..a.len()].clone()
+            i += 1
+        } else if std.text.starts_with(a, "--theme=") {
+            out.theme = a[8..a.len()].clone()
+            i += 1
+        } else if std.text.starts_with(a, "--poll=") {
+            let raw = a[7..a.len()].clone()
+            let parsed: Option<u64> = try {
+                .Some(std.text.parse_u64(std.text.trim(raw))?)
+            } catch {
+                std.Malformed { .. } => Option<u64>.None,
+                std.Overflow { .. } => Option<u64>.None,
+            }
+            if parsed is .Some(v) {
+                out.poll_secs = .Some(blithub.model.clamp_poll_secs(v))
+            }
+            i += 1
+        } else if std.text.starts_with(a, "--window=") {
+            out.popout_view = a[9..a.len()].clone()
+            i += 1
+        } else {
+            i += 1
+        }
+    }
+    out
+}
+
+pub fn config_path() -> str needs { std.sys.Env } {
+    let base = try {
+        std.os.env("XDG_CONFIG_HOME")?
+    } catch {
+        NotFound { .. } => std.path.join(std.os.env("HOME") ?? "/tmp", ".config"),
+    }
+    std.path.join(base, "blithub-client/config.json")
+}
+
+pub fn load_config(path: str) -> blithub.model.AppConfig needs { std.sys.Fs } {
+    let text = try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { .. } => return blithub.model.AppConfig {},
+        std.Malformed {} => return blithub.model.AppConfig {},
+    }
+    try {
+        std.json.decode<blithub.model.AppConfig>(text)?
+    } catch {
+        std.json.Bad { .. } => blithub.model.AppConfig {},
+    }
+}
+
+pub fn save_config(path: str, cfg: blithub.model.AppConfig) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    let parent = std.path.parent(path) ?? "."
+    std.sys.Fs.make_dir_all(parent)?
+    let text = std.json.encode_pretty(cfg)
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(text))?
+}
+
+pub fn open_url_in_browser(url: str) -> bool needs { std.sys.Process } {
+    let u = std.text.trim(url)
+    if !std.text.starts_with(u, "https://") && !std.text.starts_with(u, "http://") {
+        return false
+    }
+    if u.len() <= 8 { return false }
+    let cmd = std.sys.command("xdg-open")
+    std.sys.arg(mut cmd, u)
+    let out = try {
+        std.sys.Process.run_status(cmd)?
+    } catch {
+        std.sys.IoError { .. } => return false,
+    }
+    match out.status {
+        .Code { code } => code == 0u8,
+        _ => false,
+    }
+}

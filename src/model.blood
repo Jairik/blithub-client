@@ -1,0 +1,226 @@
+namespace blithub.model
+
+@derive(Copy, Eq)
+pub enum PanelKind { Issues, Prs, Projects }
+
+@derive(Copy, Eq)
+pub enum StateFilter { Open, Closed, All }
+
+@derive(Copy, Eq)
+pub enum PrPreset { All, Mine, Drafts }
+
+@derive(Copy, Eq)
+pub enum Density { Compact, Comfortable }
+
+@derive(Copy, Eq)
+pub enum BackoffLevel { Normal, Slow2x, Slow4x, Paused }
+
+@derive(Copy, Eq)
+pub enum PollPreset { Off, Sec15, Sec30, Sec60, Sec120, Sec300, Custom }
+
+pub struct Label {
+    pub name: str
+    pub color: str
+}
+
+pub struct PrItem {
+    pub number: u64
+    pub title: str
+    pub state: str
+    pub is_draft: bool
+    pub url: str
+    pub author: str
+    pub updated_at: str
+    pub head_ref: str
+    pub base_ref: str
+    pub mergeable: str
+    pub ci_state: str
+    pub additions: u64
+    pub deletions: u64
+    pub changed_files: u64
+    pub comment_count: u64
+    pub review_requests: Vec<str>
+    pub labels: Vec<Label>
+}
+
+pub struct CheckItem {
+    pub name: str
+    pub status: str
+    pub conclusion: str
+    pub url: str
+}
+
+pub struct CommentItem {
+    pub author: str
+    pub body: str
+    pub created_at: str
+}
+
+pub struct PrDetail {
+    pub number: u64
+    pub body: str
+    pub merge_state_status: str
+    pub review_decision: str
+    pub assignees: Vec<str>
+    pub checks: Vec<CheckItem>
+    pub comments: Vec<CommentItem>
+    pub loaded: bool
+}
+
+pub struct IssueItem {
+    pub number: u64
+    pub title: str
+    pub state: str
+    pub state_reason: str
+    pub url: str
+    pub author: str
+    pub updated_at: str
+    pub comment_count: u64
+    pub assignees: Vec<str>
+    pub labels: Vec<Label>
+}
+
+pub struct IssueDetail {
+    pub number: u64
+    pub body: str
+    pub milestone: str
+    pub comments: Vec<CommentItem>
+    pub loaded: bool
+}
+
+pub struct ProjectMeta {
+    pub id: str
+    pub number: u64
+    pub title: str
+    pub url: str
+    pub closed: bool
+    pub item_count: u64
+    pub field_count: u64
+}
+
+pub struct ProjectFieldVal {
+    pub field_name: str
+    pub value: str
+}
+
+pub struct ProjectItem {
+    pub id: str
+    pub item_type: str
+    pub title: str
+    pub state: str
+    pub number: u64
+    pub repo: str
+    pub url: str
+    pub status: str
+    pub fields: Vec<ProjectFieldVal>
+}
+
+pub struct RateLimitInfo {
+    pub limit: u64 = 5000
+    pub remaining: u64 = 5000
+    pub used: u64 = 0
+    pub cost: u64 = 0
+    pub reset_at: str = ""
+    pub known: bool = false
+}
+
+pub struct PollConfig {
+    pub enabled: bool = true
+    pub interval_secs: u64 = 30
+    pub pause_when_unfocused: bool = true
+    pub adaptive_backoff: bool = true
+}
+
+pub struct RepoRef {
+    pub owner: str
+    pub name: str
+}
+
+pub struct DashboardPayload {
+    pub repo: RepoRef
+    pub is_org: bool = false
+    pub prs: Vec<PrItem>
+    pub issues: Vec<IssueItem>
+    pub projects: Vec<ProjectMeta>
+    pub selected_project_number: u64 = 0
+    pub project_items: Vec<ProjectItem>
+    pub rate_limit: RateLimitInfo
+    pub fetched_at_ms: u64 = 0
+    pub warning: str = ""
+}
+
+@derive(std.Json)
+pub struct AppConfig {
+    pub repo: str = ""
+    pub theme_name: str = "obsidian-mint"
+    pub density: str = "compact"
+    pub poll_enabled: bool = true
+    pub poll_interval_secs: u64 = 30
+    pub pause_when_unfocused: bool = true
+    pub adaptive_backoff: bool = true
+    pub show_issues: bool = true
+    pub show_prs: bool = true
+    pub show_projects: bool = true
+    pub split_left: f32 = 0.33
+    pub split_mid: f32 = 0.34
+    pub recent_repos: Vec<str> = []
+}
+
+pub fn parse_repo_ref(raw: str) -> Option<RepoRef> {
+    let s = std.text.trim(raw)
+    if s.len() == 0 { return .None }
+    let parts = std.text.split(s, "/")
+    if parts.len() != 2 { return .None }
+    let owner = std.text.trim(parts[0])
+    let name = std.text.trim(parts[1])
+    if owner.len() == 0 || name.len() == 0 { return .None }
+    .Some(RepoRef { owner, name })
+}
+
+pub fn clamp_poll_secs(secs: u64) -> u64 {
+    if secs == 0 { return 0 }
+    if secs < 10 { return 10 }
+    if secs > 3600 { return 3600 }
+    secs
+}
+
+pub fn rate_limit_pct(rl: RateLimitInfo) -> u64 {
+    if rl.limit == 0 { return 0 }
+    let pct = (rl.remaining * 100) / rl.limit
+    if pct > 100 { 100 } else { pct }
+}
+
+pub fn compute_backoff(rl: RateLimitInfo, adaptive: bool) -> BackoffLevel {
+    if !adaptive { return .Normal }
+    let pct = rate_limit_pct(rl)
+    if pct < 5 { .Paused }
+    else if pct < 10 { .Slow4x }
+    else if pct < 20 { .Slow2x }
+    else { .Normal }
+}
+
+pub fn effective_poll_secs(cfg: PollConfig, rl: RateLimitInfo) -> u64 {
+    if !cfg.enabled { return 0 }
+    match compute_backoff(rl, cfg.adaptive_backoff) {
+        .Paused => 0
+        .Slow2x => cfg.interval_secs * 2
+        .Slow4x => cfg.interval_secs * 4
+        .Normal => cfg.interval_secs
+    }
+}
+
+pub fn preset_for_secs(enabled: bool, secs: u64) -> PollPreset {
+    if !enabled { return .Off }
+    if secs == 15 { .Sec15 }
+    else if secs == 30 { .Sec30 }
+    else if secs == 60 { .Sec60 }
+    else if secs == 120 { .Sec120 }
+    else if secs == 300 { .Sec300 }
+    else { .Custom }
+}
+
+pub fn matches_query(haystack: str, query: str) -> bool {
+    let q = std.text.trim(std.text.lower(query))
+    if q.len() == 0 { return true }
+    std.text.contains(std.text.lower(haystack), q)
+}
