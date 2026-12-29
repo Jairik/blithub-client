@@ -2067,3 +2067,87 @@ test "markdown renders in PR and issue detail views and comments headlessly" {
     })
     assert headless_window_nodes(.Issues, sp, 1200.0, 760.0) > 0u64
 }
+
+test "urgent-only subtle row tint helpers and headless rendering" {
+    // Issues: Critical / High / P0 / P1 are urgent, case-insensitively.
+    let crit = issue_sort_fixture(301u64, "Critical", "2026-01-01", "2026-01-01", 0u64, [lbl("Priority: Critical")])
+    let high = issue_sort_fixture(302u64, "High", "2026-01-01", "2026-01-01", 0u64, [lbl("priority: high")])
+    let p0 = issue_sort_fixture(303u64, "P0", "2026-01-01", "2026-01-01", 0u64, [lbl("p0")])
+    let p1 = issue_sort_fixture(304u64, "P1", "2026-01-01", "2026-01-01", 0u64, [lbl("P1")])
+    assert blithub.state.is_urgent_issue(crit)
+    assert blithub.state.is_urgent_issue(high)
+    assert blithub.state.is_urgent_issue(p0)
+    assert blithub.state.is_urgent_issue(p1)
+
+    let medium = issue_sort_fixture(305u64, "Medium", "2026-01-01", "2026-01-01", 0u64, [lbl("Priority: Medium"), lbl("P2")])
+    let low = issue_sort_fixture(306u64, "Low", "2026-01-01", "2026-01-01", 0u64, [lbl("Priority: Low"), lbl("P3")])
+    let plain = issue_sort_fixture(307u64, "Plain", "2026-01-01", "2026-01-01", 0u64, [lbl("bug")])
+    assert !blithub.state.is_urgent_issue(medium)
+    assert !blithub.state.is_urgent_issue(low)
+    assert !blithub.state.is_urgent_issue(plain)
+
+    // PRs: failing/error CI, conflicting mergeable, or Critical/High labels are urgent.
+    let failing = pr_stack_fixture(401u64, "Failing CI", "a", "main", 0u64, "2026-01-01")
+    failing.ci_state = "failure"
+    assert blithub.state.is_urgent_pr(failing)
+
+    let errored = pr_stack_fixture(402u64, "Error CI", "b", "main", 0u64, "2026-01-01")
+    errored.ci_state = "ERROR"
+    assert blithub.state.is_urgent_pr(errored)
+
+    let conflicting = pr_stack_fixture(403u64, "Conflicting", "c", "main", 0u64, "2026-01-01")
+    conflicting.mergeable = "conflicting"
+    assert blithub.state.is_urgent_pr(conflicting)
+
+    let label_crit = pr_stack_fixture(404u64, "Label Critical", "d", "main", 0u64, "2026-01-01")
+    label_crit.labels = [lbl("Priority: Critical")]
+    assert blithub.state.is_urgent_pr(label_crit)
+
+    let label_p1 = pr_stack_fixture(405u64, "Label P1", "e", "main", 0u64, "2026-01-01")
+    label_p1.labels = [lbl("p1")]
+    assert blithub.state.is_urgent_pr(label_p1)
+
+    let passing = pr_stack_fixture(406u64, "Passing", "f", "main", 0u64, "2026-01-01")
+    passing.ci_state = "SUCCESS"
+    passing.mergeable = "MERGEABLE"
+    passing.labels = [lbl("bug"), lbl("Priority: Low")]
+    assert !blithub.state.is_urgent_pr(passing)
+
+    let pending = pr_stack_fixture(407u64, "Pending", "g", "main", 0u64, "2026-01-01")
+    pending.ci_state = "PENDING"
+    pending.mergeable = "UNKNOWN"
+    assert !blithub.state.is_urgent_pr(pending)
+
+    // Headless rendering: urgent and normal rows render, selected urgent rows still render.
+    let normal = sample_state()
+    normal.issues.clear()
+    normal.prs.clear()
+    normal.issues.push(plain.clone())
+    normal.prs.push(passing.clone())
+    assert headless_main_nodes(normal) > 0u64
+    assert headless_window_nodes(.Issues, normal, 1400.0, 900.0) > 0u64
+    assert headless_window_nodes(.Prs, normal, 1400.0, 900.0) > 0u64
+
+    let urgent = sample_state()
+    urgent.issues.clear()
+    urgent.prs.clear()
+    urgent.issues.push(crit.clone())
+    urgent.issues.push(plain.clone())
+    urgent.prs.push(failing.clone())
+    urgent.prs.push(passing.clone())
+    assert headless_main_nodes(urgent) > 0u64
+    assert headless_window_nodes(.Issues, urgent, 1400.0, 900.0) > 0u64
+    assert headless_window_nodes(.Prs, urgent, 1400.0, 900.0) > 0u64
+
+    let selected = urgent.clone()
+    selected.selected = .Issue { number: 301u64 }
+    assert headless_main_nodes(selected) > 0u64
+    selected.selected = .Pr { number: 401u64 }
+    assert headless_main_nodes(selected) > 0u64
+
+    let popped = urgent.clone()
+    popped.popped_issues = true
+    popped.popped_prs = true
+    assert headless_window_nodes(.Issues, popped, 1400.0, 900.0) > 0u64
+    assert headless_window_nodes(.Prs, popped, 1400.0, 900.0) > 0u64
+}

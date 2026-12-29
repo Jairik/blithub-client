@@ -547,6 +547,19 @@ priv fn draw_issue_filters(
     })
 }
 
+priv fn urgent_row_style(p: blithub.theme.Palette, m: blithub.theme.DensityMetrics) -> ui.Style {
+    ui.Style {
+        bg: .Some(ui.Color.mix_srgb(p.surface, p.danger, 0.055))
+        hover_bg: .Some(p.row_hover)
+        pressed_bg: .Some(p.row_selected)
+        border_w: 0.0
+        radius: 0.0
+        pad: ui.Insets.xy(m.row_pad_x, m.row_pad_y)
+        color: .Some(p.text)
+        font: ui.Font.sized(m.font_body, ui.FACE_REGULAR)
+    }
+}
+
 priv fn draw_issue_list(
     mut v: ui.View<blithub.state.Msg>,
     s: blithub.state.State,
@@ -556,6 +569,7 @@ priv fn draw_issue_list(
 ) {
     let row_idle = v.style(blithub.theme.flat_row_style(p, m, false, false))
     let row_sel = v.style(blithub.theme.flat_row_style(p, m, false, true))
+    let row_urgent = v.style(urgent_row_style(p, m))
     let divider_st = v.style(blithub.theme.divider_style(p))
     let sel_bar_st = v.style(ui.Style { bg: .Some(p.accent), radius: 2.0 })
     let bar_idle_st = v.style(ui.Style { radius: 2.0 })
@@ -586,7 +600,9 @@ priv fn draw_issue_list(
             } else {
                 .SelectIssue { number: issue.number }
             }
-            let row_st = if selected { row_sel } else { row_idle }
+            let row_st = if selected { row_sel }
+                else if blithub.state.is_urgent_issue(issue.clone()) { row_urgent }
+                else { row_idle }
             let bar_st = if selected { sel_bar_st } else { bar_idle_st }
             let tone = state_color(p, issue.state, false)
             let date_text = blithub.model.format_short_date(issue.updated_at)
@@ -719,6 +735,7 @@ priv fn draw_pr_list(
 ) {
     let row_idle = v.style(blithub.theme.flat_row_style(p, m, false, false))
     let row_sel = v.style(blithub.theme.flat_row_style(p, m, false, true))
+    let row_urgent = v.style(urgent_row_style(p, m))
     let divider_st = v.style(blithub.theme.divider_style(p))
     let sel_bar_st = v.style(ui.Style { bg: .Some(p.accent), radius: 2.0 })
     let bar_idle_st = v.style(ui.Style { radius: 2.0 })
@@ -757,7 +774,9 @@ priv fn draw_pr_list(
             } else {
                 .SelectPr { number: pr.number }
             }
-            let row_st = if selected { row_sel } else { row_idle }
+            let row_st = if selected { row_sel }
+                else if blithub.state.is_urgent_pr(pr.clone()) { row_urgent }
+                else { row_idle }
             let bar_st = if selected { sel_bar_st } else { bar_idle_st }
             let tone = state_color(p, pr.state, pr.is_draft)
             let branch_text = pr_branch_text(pr.head_ref, pr.base_ref)

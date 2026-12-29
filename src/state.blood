@@ -1212,6 +1212,20 @@ pub fn issue_priority_rank(issue: blithub.model.IssueItem) -> u64 {
     best
 }
 
+pub fn is_urgent_issue(issue: blithub.model.IssueItem) -> bool {
+    issue_priority_rank(issue) >= 3u64
+}
+
+pub fn is_urgent_pr(pr: blithub.model.PrItem) -> bool {
+    let ci = std.text.trim(std.text.lower(pr.ci_state))
+    if ci == "failure" || ci == "error" { return true }
+    if std.text.trim(std.text.lower(pr.mergeable)) == "conflicting" { return true }
+    for lbl in pr.labels {
+        if priority_rank_of_label(lbl.name) >= 3u64 { return true }
+    }
+    false
+}
+
 pub fn issue_size_rank(issue: blithub.model.IssueItem) -> u64 {
     let best = 0u64
     for lbl in issue.labels {
