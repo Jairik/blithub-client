@@ -549,7 +549,7 @@ priv fn draw_issue_filters(
 
 priv fn urgent_row_style(p: blithub.theme.Palette, m: blithub.theme.DensityMetrics) -> ui.Style {
     ui.Style {
-        bg: .Some(ui.Color.mix_srgb(p.surface, p.danger, 0.055))
+        bg: .Some(ui.Color.mix_srgb(p.surface, p.danger, 0.02))
         hover_bg: .Some(p.row_hover)
         pressed_bg: .Some(p.row_selected)
         border_w: 0.0
