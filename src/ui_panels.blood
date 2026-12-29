@@ -109,6 +109,11 @@ priv fn draw_toolbar(
     let badge_txt_st = v.style(text_style(p, m.font_meta, ui.FACE_SEMIBOLD, p.text_muted))
     let idle_btn = v.style(small_button_style(p, m, false))
     let active_btn = v.style(small_button_style(p, m, true))
+    let dir_label = if std.text.trim(s.workspace_dir).len() > 0 {
+        "Dir: ${blithub.config.dir_basename(s.workspace_dir)}"
+    } else {
+        "Project..."
+    }
 
     v.row("toolbar", ui.Box { style: bar_st, w: .Fill, h: .Fixed { pt: m.toolbar_h }, gap: m.gap + 2.0, align: .Center }, |mut v| {
         v.row("brand_group", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }, |mut v| {
@@ -121,7 +126,8 @@ priv fn draw_toolbar(
         v.col("repo_wrap", ui.Box { w: .Fixed { pt: 230.0 }, h: .Hug }, |mut v| {
             ui.kit.field(mut v, "repo_field", "Repo", s.repo_input, kt, |move change| .RepoInputChanged { change })
         })
-        v.button_styled("repo_go", "Go", active_btn, .SubmitRepo)
+        v.button_styled("repo_go", "Load", active_btn, .SubmitRepo)
+        v.button_styled("project_button", dir_label, idle_btn, .OpenModal { modal: .ProjectPicker })
 
         v.button_styled("toggle_issues", if s.popped_issues { "Issues ↗" } else { "Issues" }, if s.show_issues { active_btn } else { idle_btn }, .TogglePanel { panel: .Issues })
         v.button_styled("toggle_prs", if s.popped_prs { "PRs ↗" } else { "PRs" }, if s.show_prs { active_btn } else { idle_btn }, .TogglePanel { panel: .Prs })
@@ -146,6 +152,7 @@ priv fn draw_toolbar(
         let pct = blithub.model.rate_limit_pct(s.rate_limit)
         let poll_text = "${poll_label} · ${pct}%"
         v.button_styled("poll_button", poll_text, idle_btn, .OpenModal { modal: .PollSettings })
+        v.button_styled("help_button", "?", idle_btn, .OpenModal { modal: .Keybindings })
     })
 }
 
@@ -204,21 +211,21 @@ priv fn draw_workspace(
     v.row("workspace", ui.Box { w: .Fill, h: .Fill, gap: 0.0, align: .Start }, |mut v| {
         if issues_vis {
             let w: ui.Sizing = if after_issues { ui.Sizing.Fixed { pt: left_w } } else { ui.Sizing.Fill }
-            draw_issues_panel(mut v, s, p, m, kt, w)
+            draw_issues_panel(mut v, s, p, m, kt, s.focused_panel == blithub.model.PanelKind.Issues, w)
             if after_issues {
                 draw_split_handle(mut v, "handle_left", p, total_w, 0.0, s.split_left, true)
             }
         }
         if prs_vis {
             let w: ui.Sizing = if after_prs { ui.Sizing.Fixed { pt: mid_w } } else { ui.Sizing.Fill }
-            draw_prs_panel(mut v, s, p, m, kt, w)
+            draw_prs_panel(mut v, s, p, m, kt, s.focused_panel == blithub.model.PanelKind.Prs, w)
             if after_prs {
                 let floor_x = if issues_vis { left_w + SPLIT_HANDLE_W } else { 0.0 }
                 draw_split_handle(mut v, "handle_mid", p, total_w, floor_x, s.split_mid, false)
             }
         }
         if projects_vis {
-            draw_projects_panel(mut v, s, p, m, kt, .Fill)
+            draw_projects_panel(mut v, s, p, m, kt, s.focused_panel == blithub.model.PanelKind.Projects, .Fill)
         }
         if detail_vis {
             draw_detail_panel(mut v, s, p, m, kt)
@@ -289,22 +296,39 @@ priv fn draw_issue_list(
     })
 }
 
+priv fn panel_frame_style(p: blithub.theme.Palette, m: blithub.theme.DensityMetrics, focused: bool) -> ui.Style {
+    if focused {
+        ui.Style {
+            bg: .Some(p.surface)
+            border: .Some(p.border_focus)
+            border_w: 1.5
+            radius: 8.0
+            pad: ui.Insets.all(m.gap * 2.0)
+            color: .Some(p.text)
+        }
+    } else {
+        blithub.theme.panel_style(p, m)
+    }
+}
+
 priv fn draw_issues_panel(
     mut v: ui.View<blithub.state.Msg>,
     s: blithub.state.State,
     p: blithub.theme.Palette,
     m: blithub.theme.DensityMetrics,
     kt: ui.tokens.Theme,
+    focused: bool,
     w: ui.Sizing,
 ) {
-    let frame_st = v.style(blithub.theme.panel_style(p, m))
+    let frame_st = v.style(panel_frame_style(p, m, focused))
     let header_st = v.style(blithub.theme.panel_header_style(p, m))
-    let title_st = v.style(text_style(p, m.font_title, ui.FACE_SEMIBOLD, p.text))
+    let title_st = v.style(text_style(p, m.font_title, ui.FACE_SEMIBOLD, if focused { p.accent } else { p.text }))
     let meta_st = v.style(text_style(p, m.font_meta, ui.FACE_REGULAR, p.text_muted))
     let idle_btn = v.style(small_button_style(p, m, false))
 
     v.col("issues_panel", ui.Box { style: frame_st, w: w, h: .Fill, gap: m.gap }, |mut v| {
         v.row("issues_header", ui.Box { style: header_st, w: .Fill, h: .Fixed { pt: m.header_h }, gap: m.gap, align: .Center }, |mut v| {
+            v.on_click(.FocusPanel { panel: .Issues })
             v.text("issues_title", "Issues", title_st)
             v.text("issues_count", "${s.issues.len()}", meta_st)
             v.spacer("issues_header_grow", .Fill, .Fixed { pt: 1.0 })
@@ -393,16 +417,18 @@ priv fn draw_prs_panel(
     p: blithub.theme.Palette,
     m: blithub.theme.DensityMetrics,
     kt: ui.tokens.Theme,
+    focused: bool,
     w: ui.Sizing,
 ) {
-    let frame_st = v.style(blithub.theme.panel_style(p, m))
+    let frame_st = v.style(panel_frame_style(p, m, focused))
     let header_st = v.style(blithub.theme.panel_header_style(p, m))
-    let title_st = v.style(text_style(p, m.font_title, ui.FACE_SEMIBOLD, p.text))
+    let title_st = v.style(text_style(p, m.font_title, ui.FACE_SEMIBOLD, if focused { p.accent } else { p.text }))
     let meta_st = v.style(text_style(p, m.font_meta, ui.FACE_REGULAR, p.text_muted))
     let idle_btn = v.style(small_button_style(p, m, false))
 
     v.col("prs_panel", ui.Box { style: frame_st, w: w, h: .Fill, gap: m.gap }, |mut v| {
         v.row("prs_header", ui.Box { style: header_st, w: .Fill, h: .Fixed { pt: m.header_h }, gap: m.gap, align: .Center }, |mut v| {
+            v.on_click(.FocusPanel { panel: .Prs })
             v.text("prs_title", "Pull Requests", title_st)
             v.text("prs_count", "${s.prs.len()}", meta_st)
             v.spacer("prs_header_grow", .Fill, .Fixed { pt: 1.0 })
@@ -503,16 +529,18 @@ priv fn draw_projects_panel(
     p: blithub.theme.Palette,
     m: blithub.theme.DensityMetrics,
     kt: ui.tokens.Theme,
+    focused: bool,
     w: ui.Sizing,
 ) {
-    let frame_st = v.style(blithub.theme.panel_style(p, m))
+    let frame_st = v.style(panel_frame_style(p, m, focused))
     let header_st = v.style(blithub.theme.panel_header_style(p, m))
-    let title_st = v.style(text_style(p, m.font_title, ui.FACE_SEMIBOLD, p.text))
+    let title_st = v.style(text_style(p, m.font_title, ui.FACE_SEMIBOLD, if focused { p.accent } else { p.text }))
     let meta_st = v.style(text_style(p, m.font_meta, ui.FACE_REGULAR, p.text_muted))
     let idle_btn = v.style(small_button_style(p, m, false))
 
     v.col("projects_panel", ui.Box { style: frame_st, w: w, h: .Fill, gap: m.gap }, |mut v| {
         v.row("projects_header", ui.Box { style: header_st, w: .Fill, h: .Fixed { pt: m.header_h }, gap: m.gap, align: .Center }, |mut v| {
+            v.on_click(.FocusPanel { panel: .Projects })
             v.text("projects_title", "Projects", title_st)
             v.text("projects_count", "${s.project_items.len()}", meta_st)
             v.spacer("projects_header_grow", .Fill, .Fixed { pt: 1.0 })
@@ -881,6 +909,38 @@ priv fn draw_status_bar(
     })
 }
 
+priv fn draw_theme_card(
+    mut v: ui.View<blithub.state.Msg>,
+    tid: blithub.theme.ThemeId,
+    tix: u64,
+    current: blithub.theme.ThemeId,
+    row_idle: ui.StyleId,
+    row_active: ui.StyleId,
+    name_st: ui.StyleId,
+    meta_st: ui.StyleId,
+    p: blithub.theme.Palette,
+    m: blithub.theme.DensityMetrics,
+) {
+    let tp = blithub.theme.palette(tid)
+    let active = tid == current
+    let row_st = if active { row_active } else { row_idle }
+    v.row("theme_card_${tix}", ui.Box { style: row_st, w: .Fill, h: .Hug, gap: m.gap, align: .Center }, |mut v| {
+        v.on_click(.SelectTheme { theme: tid })
+        v.row("swatches_${tix}", ui.Box { w: .Hug, h: .Hug, gap: 3.0, align: .Center }, |mut v| {
+            v.rect("sw_bg_${tix}", ui.Box { style: v.style(ui.Style { bg: .Some(tp.bg), border: .Some(tp.border), border_w: 1.0, radius: 3.0 }), w: .Fixed { pt: 14.0 }, h: .Fixed { pt: 14.0 } })
+            v.rect("sw_surface_${tix}", ui.Box { style: v.style(ui.Style { bg: .Some(tp.surface), border: .Some(tp.border), border_w: 1.0, radius: 3.0 }), w: .Fixed { pt: 14.0 }, h: .Fixed { pt: 14.0 } })
+            v.rect("sw_accent_${tix}", ui.Box { style: v.style(ui.Style { bg: .Some(tp.accent), radius: 3.0 }), w: .Fixed { pt: 14.0 }, h: .Fixed { pt: 14.0 } })
+            v.rect("sw_ok_${tix}", ui.Box { style: v.style(ui.Style { bg: .Some(tp.ok), radius: 3.0 }), w: .Fixed { pt: 14.0 }, h: .Fixed { pt: 14.0 } })
+            v.rect("sw_text_${tix}", ui.Box { style: v.style(ui.Style { bg: .Some(tp.text), radius: 3.0 }), w: .Fixed { pt: 14.0 }, h: .Fixed { pt: 14.0 } })
+        })
+        v.col("theme_labels_${tix}", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }, |mut v| {
+            v.text("theme_name_${tix}", blithub.theme.theme_label(tid), name_st)
+            v.text("theme_slug_${tix}", blithub.theme.theme_slug(tid), meta_st)
+        })
+        if active { pill(mut v, "theme_active_${tix}", "Active", tp.accent, p) }
+    })
+}
+
 priv fn draw_theme_modal(
     mut v: ui.View<blithub.state.Msg>,
     s: blithub.state.State,
@@ -915,33 +975,27 @@ priv fn draw_theme_modal(
     })
 
     v.col("theme_modal_scrim", ui.Box { style: scrim_st, w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| {
-        v.col("theme_modal_card", ui.Box { style: card_st, w: .Fixed { pt: 560.0 }, h: .Hug, gap: m.gap * 2.0 }, |mut v| {
+        v.col("theme_modal_card", ui.Box { style: card_st, w: .Fixed { pt: 800.0 }, h: .Hug, gap: m.gap * 2.0 }, |mut v| {
             v.row("theme_modal_header", ui.Box { w: .Fill, h: .Hug, gap: m.gap, align: .Center }, |mut v| {
-                v.text("theme_modal_title", "Theme", title_st)
+                v.text("theme_modal_title", "Theme (12 presets)", title_st)
                 v.spacer("theme_modal_grow", .Fill, .Fixed { pt: 1.0 })
                 v.button_styled("theme_modal_close", "Close", idle_btn, .CloseModal)
             })
 
             let themes = blithub.theme.all_themes()
-            for tix in 0..themes.len() {
-                let tid = themes[tix]
-                let tp = blithub.theme.palette(tid)
-                let active = tid == s.theme
-                let row_st = if active { theme_row_active_st } else { theme_row_st }
-                v.row("theme_row_${tix}", ui.Box { style: row_st, w: .Fill, h: .Hug, gap: m.gap * 1.5, align: .Center }, |mut v| {
-                    v.on_click(.SelectTheme { theme: tid })
-                    v.row("swatches_${tix}", ui.Box { w: .Hug, h: .Hug, gap: 3.0, align: .Center }, |mut v| {
-                        v.rect("sw_bg_${tix}", ui.Box { style: v.style(ui.Style { bg: .Some(tp.bg), border: .Some(tp.border), border_w: 1.0, radius: 4.0 }), w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 22.0 } })
-                        v.rect("sw_surface_${tix}", ui.Box { style: v.style(ui.Style { bg: .Some(tp.surface), border: .Some(tp.border), border_w: 1.0, radius: 4.0 }), w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 22.0 } })
-                        v.rect("sw_accent_${tix}", ui.Box { style: v.style(ui.Style { bg: .Some(tp.accent), radius: 4.0 }), w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 22.0 } })
-                        v.rect("sw_ok_${tix}", ui.Box { style: v.style(ui.Style { bg: .Some(tp.ok), radius: 4.0 }), w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 22.0 } })
-                        v.rect("sw_text_${tix}", ui.Box { style: v.style(ui.Style { bg: .Some(tp.text), radius: 4.0 }), w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 22.0 } })
-                    })
-                    v.col("theme_labels_${tix}", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }, |mut v| {
-                        v.text("theme_name_${tix}", blithub.theme.theme_label(tid), name_st)
-                        v.text("theme_slug_${tix}", blithub.theme.theme_slug(tid), meta_st)
-                    })
-                    if active { pill(mut v, "theme_active_${tix}", "Active", tp.accent, p) }
+            let row_count = (themes.len() + 1u64) / 2u64
+            for rix in 0..row_count {
+                v.row("theme_row_${rix}", ui.Box { w: .Fill, h: .Hug, gap: m.gap }, |mut v| {
+                    let left = rix * 2u64
+                    if left < themes.len() {
+                        draw_theme_card(mut v, themes[left], left, s.theme, theme_row_st, theme_row_active_st, name_st, meta_st, p, m)
+                    }
+                    let right = left + 1u64
+                    if right < themes.len() {
+                        draw_theme_card(mut v, themes[right], right, s.theme, theme_row_st, theme_row_active_st, name_st, meta_st, p, m)
+                    } else {
+                        v.spacer("theme_row_fill_${rix}", .Fill, .Fixed { pt: 1.0 })
+                    }
                 })
             }
 
@@ -1075,6 +1129,186 @@ priv fn draw_poll_modal(
     })
 }
 
+priv fn draw_project_picker_modal(
+    mut v: ui.View<blithub.state.Msg>,
+    s: blithub.state.State,
+    p: blithub.theme.Palette,
+    m: blithub.theme.DensityMetrics,
+    kt: ui.tokens.Theme,
+) {
+    let scrim_st = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(p.scrim) })
+    let card_st = v.style(blithub.theme.modal_card_style(p, m))
+    let title_st = v.style(text_style(p, m.font_title + 2.0, ui.FACE_BOLD, p.text))
+    let section_st = v.style(text_style(p, m.font_title, ui.FACE_SEMIBOLD, p.text_muted))
+    let body_st = v.style(text_style(p, m.font_body, ui.FACE_MEDIUM, p.text))
+    let meta_st = v.style(text_style(p, m.font_meta, ui.FACE_REGULAR, p.text_muted))
+    let danger_st = v.style(text_style(p, m.font_meta + 0.5, ui.FACE_MEDIUM, p.danger))
+    let empty_st = v.style(text_style(p, m.font_body, ui.FACE_REGULAR, p.text_subtle))
+    let idle_btn = v.style(small_button_style(p, m, false))
+    let active_btn = v.style(small_button_style(p, m, true))
+    let row_st = v.style(ui.Style {
+        bg: .Some(p.surface)
+        hover_bg: .Some(p.row_hover)
+        pressed_bg: .Some(p.row_selected)
+        border: .Some(p.border)
+        hover_border: .Some(p.border_focus)
+        border_w: 1.0
+        radius: 6.0
+        pad: ui.Insets.xy(m.row_pad_x, m.row_pad_y)
+    })
+    let recent_row_st = v.style(ui.Style {
+        bg: .Some(p.surface_raised)
+        hover_bg: .Some(p.row_hover)
+        pressed_bg: .Some(p.row_selected)
+        border: .Some(p.border)
+        hover_border: .Some(p.border_focus)
+        border_w: 1.0
+        radius: 6.0
+        pad: ui.Insets.xy(m.row_pad_x, m.row_pad_y)
+    })
+
+    v.col("picker_modal_scrim", ui.Box { style: scrim_st, w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| {
+        v.col("picker_modal_card", ui.Box { style: card_st, w: .Fixed { pt: 760.0 }, h: .Hug, gap: m.gap * 1.5 }, |mut v| {
+            v.row("picker_modal_header", ui.Box { w: .Fill, h: .Hug, gap: m.gap, align: .Center }, |mut v| {
+                v.text("picker_modal_title", "Select Project Directory", title_st)
+                v.spacer("picker_modal_grow", .Fill, .Fixed { pt: 1.0 })
+                v.button_styled("picker_modal_close", "Close", idle_btn, .CloseModal)
+            })
+
+            v.row("picker_path_row", ui.Box { w: .Fill, h: .Hug, gap: m.gap, align: .Center }, |mut v| {
+                v.col("workspace_field_wrap", ui.Box { w: .Fill, h: .Hug }, |mut v| {
+                    ui.kit.field(mut v, "workspace_field", "Project directory", s.workspace_input, kt, |move change| .WorkspaceInputChanged { change })
+                })
+                v.button_styled("workspace_open", "Open", active_btn, .SubmitWorkspaceInput)
+                v.button_styled("workspace_browse", "Browse", idle_btn, .BrowseWorkspaceInput)
+            })
+
+            v.row("picker_nav_row", ui.Box { w: .Fill, h: .Hug, gap: m.gap, align: .Center }, |mut v| {
+                v.button_styled("workspace_home", "Home (~)", idle_btn, .BrowseHome)
+                v.button_styled("workspace_parent", "Up (..)", idle_btn, .BrowseParent)
+                v.text_box("workspace_browse_dir", s.browse_dir, .Fill, .Hug, meta_st)
+            })
+
+            if s.workspace_error.len() > 0 {
+                v.text("workspace_error", s.workspace_error, danger_st)
+            }
+
+            v.scroll("picker_body_scroll", ui.Box { w: .Fill, h: .Fixed { pt: 380.0 }, gap: m.gap }, |mut v| {
+                if s.recent_workspaces.len() > 0u64 {
+                    v.text("recent_label", "Recent Projects", section_st)
+                    for rix in 0..s.recent_workspaces.len() {
+                        let rpath = s.recent_workspaces[rix]
+                        v.row("recent_row_${rix}", ui.Box { style: recent_row_st, w: .Fill, h: .Hug, gap: m.gap * 1.5, align: .Center }, |mut v| {
+                            v.on_click(.SelectWorkspace { path: rpath.clone() })
+                            v.text("recent_name_${rix}", blithub.config.dir_basename(rpath), body_st)
+                            v.text_box("recent_path_${rix}", rpath, .Fill, .Hug, meta_st)
+                        })
+                    }
+                }
+
+                v.text("subdirs_label", "Subdirectories", section_st)
+                if s.dir_entries.len() == 0u64 {
+                    v.col("dirs_empty", ui.Box { w: .Fill, h: .Hug, align: .Center, pad: ui.Insets.all(m.row_pad_y * 2.0) }, |mut v| {
+                        v.text("dirs_empty_t", "No subdirectories", empty_st)
+                    })
+                }
+                for dix in 0..s.dir_entries.len() {
+                    let entry = s.dir_entries[dix]
+                    let is_git = entry.is_git_repo
+                    let row_msg: blithub.state.Msg = if is_git {
+                        .SelectWorkspace { path: entry.path.clone() }
+                    } else {
+                        .BrowseDirectory { path: entry.path.clone() }
+                    }
+                    v.row("dir_row_${dix}", ui.Box { style: row_st, w: .Fill, h: .Hug, gap: m.gap, align: .Center }, |mut v| {
+                        v.on_click(row_msg.clone())
+                        v.text_box("dir_name_${dix}", entry.name, .Fill, .Hug, body_st)
+                        if is_git {
+                            pill(mut v, "dir_git_${dix}", "[git]", p.accent, p)
+                        }
+                        v.button_styled("dir_browse_${dix}", "Browse", idle_btn, .BrowseDirectory { path: entry.path.clone() })
+                        v.button_styled("dir_open_${dix}", "Open", active_btn, .SelectWorkspace { path: entry.path.clone() })
+                    })
+                }
+            })
+        })
+    })
+}
+
+priv fn draw_shortcut_row(
+    mut v: ui.View<blithub.state.Msg>,
+    key: str,
+    keys_label: str,
+    desc: str,
+    row_st: ui.StyleId,
+    keys_st: ui.StyleId,
+    desc_st: ui.StyleId,
+    m: blithub.theme.DensityMetrics,
+) {
+    v.row(key, ui.Box { style: row_st, w: .Fill, h: .Hug, gap: m.gap * 1.5, align: .Center }, |mut v| {
+        v.col("keys_wrap", ui.Box { w: .Fixed { pt: 190.0 }, h: .Hug }, |mut v| {
+            v.text("keys", keys_label, keys_st)
+        })
+        v.text_box("desc", desc, .Fill, .Hug, desc_st)
+    })
+}
+
+priv fn draw_keybindings_modal(
+    mut v: ui.View<blithub.state.Msg>,
+    s: blithub.state.State,
+    p: blithub.theme.Palette,
+    m: blithub.theme.DensityMetrics,
+    kt: ui.tokens.Theme,
+) {
+    let scrim_st = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(p.scrim) })
+    let card_st = v.style(blithub.theme.modal_card_style(p, m))
+    let title_st = v.style(text_style(p, m.font_title + 2.0, ui.FACE_BOLD, p.text))
+    let section_st = v.style(text_style(p, m.font_title, ui.FACE_SEMIBOLD, p.accent))
+    let keys_st = v.style(text_style(p, m.font_meta + 0.5, ui.FACE_MONO, p.accent))
+    let desc_st = v.style(text_style(p, m.font_body, ui.FACE_REGULAR, p.text))
+    let hint_st = v.style(text_style(p, m.font_meta, ui.FACE_REGULAR, p.text_muted))
+    let idle_btn = v.style(small_button_style(p, m, false))
+    let row_st = v.style(ui.Style {
+        bg: .Some(p.surface)
+        border: .Some(p.border)
+        border_w: 1.0
+        radius: 6.0
+        pad: ui.Insets.xy(m.row_pad_x, m.row_pad_y)
+    })
+
+    v.col("keys_modal_scrim", ui.Box { style: scrim_st, w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| {
+        v.col("keys_modal_card", ui.Box { style: card_st, w: .Fixed { pt: 700.0 }, h: .Hug, gap: m.gap * 1.5 }, |mut v| {
+            v.row("keys_modal_header", ui.Box { w: .Fill, h: .Hug, gap: m.gap, align: .Center }, |mut v| {
+                v.text("keys_modal_title", "Keyboard Shortcuts", title_st)
+                v.spacer("keys_modal_grow", .Fill, .Fixed { pt: 1.0 })
+                v.button_styled("keys_modal_close", "Close", idle_btn, .CloseModal)
+            })
+            v.scroll("keys_modal_scroll", ui.Box { w: .Fill, h: .Fixed { pt: 500.0 }, gap: m.gap }, |mut v| {
+                v.text("keys_nav_section", "Navigation", section_st)
+                draw_shortcut_row(mut v, "sc_move", "↑ / ↓", "Move selection in the focused panel", row_st, keys_st, desc_st, m)
+                draw_shortcut_row(mut v, "sc_tab", "Tab", "Cycle focus across docked panels", row_st, keys_st, desc_st, m)
+                draw_shortcut_row(mut v, "sc_esc", "Esc", "Close the active modal, or clear the selected item", row_st, keys_st, desc_st, m)
+                draw_shortcut_row(mut v, "sc_browser", "Cmd/Ctrl+B", "Open selected PR, issue, or project item in the browser", row_st, keys_st, desc_st, m)
+
+                v.text("keys_panels_section", "Panels & Pop-outs", section_st)
+                draw_shortcut_row(mut v, "sc_toggle_panels", "Cmd/Ctrl+1 / 2 / 3", "Toggle Issues / Pull Requests / Projects panels", row_st, keys_st, desc_st, m)
+                draw_shortcut_row(mut v, "sc_popout_panels", "Cmd/Ctrl+Shift+1 / 2 / 3", "Pop out or dock Issues / Pull Requests / Projects", row_st, keys_st, desc_st, m)
+                draw_shortcut_row(mut v, "sc_popout_detail", "Cmd/Ctrl+Shift+4", "Pop out or dock the Detail panel", row_st, keys_st, desc_st, m)
+
+                v.text("keys_workspace_section", "Workspace & Themes", section_st)
+                draw_shortcut_row(mut v, "sc_picker", "Cmd/Ctrl+O", "Open the Project Directory picker", row_st, keys_st, desc_st, m)
+                draw_shortcut_row(mut v, "sc_refresh", "Cmd/Ctrl+R", "Refresh the dashboard now", row_st, keys_st, desc_st, m)
+                draw_shortcut_row(mut v, "sc_cycle_theme", "Cmd/Ctrl+T", "Cycle to the next theme", row_st, keys_st, desc_st, m)
+                draw_shortcut_row(mut v, "sc_theme_picker", "Cmd/Ctrl+Shift+T", "Open the 12-theme picker", row_st, keys_st, desc_st, m)
+                draw_shortcut_row(mut v, "sc_poll", "Cmd/Ctrl+P", "Open poll settings", row_st, keys_st, desc_st, m)
+                draw_shortcut_row(mut v, "sc_density", "Cmd/Ctrl+D", "Toggle Compact / Comfortable density", row_st, keys_st, desc_st, m)
+                draw_shortcut_row(mut v, "sc_help", "Cmd/Ctrl+/", "Show this keyboard shortcuts sheet", row_st, keys_st, desc_st, m)
+                v.text("keys_hint", "On Linux, Cmd maps to Ctrl. Click a panel header to focus it.", hint_st)
+            })
+        })
+    })
+}
+
 priv fn draw_modal_if_any(
     mut v: ui.View<blithub.state.Msg>,
     s: blithub.state.State,
@@ -1086,6 +1320,10 @@ priv fn draw_modal_if_any(
         draw_theme_modal(mut v, s, p, m, kt)
     } else if s.active_modal is .PollSettings {
         draw_poll_modal(mut v, s, p, m, kt)
+    } else if s.active_modal is .ProjectPicker {
+        draw_project_picker_modal(mut v, s, p, m, kt)
+    } else if s.active_modal is .Keybindings {
+        draw_keybindings_modal(mut v, s, p, m, kt)
     }
 }
 
@@ -1105,12 +1343,29 @@ priv fn draw_main(s: blithub.state.State, mut v: ui.View<blithub.state.Msg>) {
     }
 
     v.stack("root", ui.Box { style: root_st, w: .Fill, h: .Fill }, |mut v| {
+        v.key(ui.KeyIn.Up, ui.Mods {}, .MoveSelection { delta: -1 })
+        v.key(ui.KeyIn.Down, ui.Mods {}, .MoveSelection { delta: 1 })
+        v.key(ui.KeyIn.Tab, ui.Mods {}, .CycleFocusedPanel)
         v.key(ui.KeyIn.Char { ch: 114u32 }, ui.Mods { cmd: true }, .RefreshNow)
+        v.key(ui.KeyIn.Char { ch: 111u32 }, ui.Mods { cmd: true }, .OpenModal { modal: .ProjectPicker })
         v.key(ui.KeyIn.Char { ch: 49u32 }, ui.Mods { cmd: true }, .TogglePanel { panel: .Issues })
         v.key(ui.KeyIn.Char { ch: 50u32 }, ui.Mods { cmd: true }, .TogglePanel { panel: .Prs })
         v.key(ui.KeyIn.Char { ch: 51u32 }, ui.Mods { cmd: true }, .TogglePanel { panel: .Projects })
+        v.key(ui.KeyIn.Char { ch: 49u32 }, ui.Mods { cmd: true, shift: true }, .TogglePopoutPanel { panel: .Issues })
+        v.key(ui.KeyIn.Char { ch: 33u32 }, ui.Mods { cmd: true, shift: true }, .TogglePopoutPanel { panel: .Issues })
+        v.key(ui.KeyIn.Char { ch: 50u32 }, ui.Mods { cmd: true, shift: true }, .TogglePopoutPanel { panel: .Prs })
+        v.key(ui.KeyIn.Char { ch: 64u32 }, ui.Mods { cmd: true, shift: true }, .TogglePopoutPanel { panel: .Prs })
+        v.key(ui.KeyIn.Char { ch: 51u32 }, ui.Mods { cmd: true, shift: true }, .TogglePopoutPanel { panel: .Projects })
+        v.key(ui.KeyIn.Char { ch: 35u32 }, ui.Mods { cmd: true, shift: true }, .TogglePopoutPanel { panel: .Projects })
+        v.key(ui.KeyIn.Char { ch: 52u32 }, ui.Mods { cmd: true, shift: true }, .TogglePopoutDetail)
+        v.key(ui.KeyIn.Char { ch: 36u32 }, ui.Mods { cmd: true, shift: true }, .TogglePopoutDetail)
         v.key(ui.KeyIn.Char { ch: 116u32 }, ui.Mods { cmd: true }, .CycleTheme)
+        v.key(ui.KeyIn.Char { ch: 116u32 }, ui.Mods { cmd: true, shift: true }, .OpenModal { modal: .ThemePicker })
+        v.key(ui.KeyIn.Char { ch: 84u32 }, ui.Mods { cmd: true, shift: true }, .OpenModal { modal: .ThemePicker })
         v.key(ui.KeyIn.Char { ch: 112u32 }, ui.Mods { cmd: true }, .OpenModal { modal: .PollSettings })
+        v.key(ui.KeyIn.Char { ch: 100u32 }, ui.Mods { cmd: true }, .ToggleDensity)
+        v.key(ui.KeyIn.Char { ch: 98u32 }, ui.Mods { cmd: true }, .OpenSelectedInBrowser)
+        v.key(ui.KeyIn.Char { ch: 47u32 }, ui.Mods { cmd: true }, .OpenModal { modal: .Keybindings })
         v.key(ui.KeyIn.Escape, ui.Mods {}, esc_msg)
         v.col("main_content", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }, |mut v| {
             draw_toolbar(mut v, s, p, m, kt)

@@ -186,6 +186,23 @@ priv fn test_draw(wid: blithub.state.WinId, s: blithub.state.State, mut v: ui.Vi
     blithub.ui_panels.draw_window(wid, s, mut v)
 }
 
+priv struct MainDrawApp {
+    state: blithub.state.State
+}
+
+priv fn main_draw_app(app: MainDrawApp, mut v: ui.View<blithub.state.Msg>) {
+    blithub.ui_panels.draw_window(.Main, app.state, mut v)
+}
+
+priv fn headless_main_nodes(s: blithub.state.State) -> u64 {
+    let app = MainDrawApp { state: s.clone() }
+    let w = ui.Scene.open<blithub.state.Msg>(4096u64, 1400.0, 900.0)
+    let sh = ui.FakeShell {}
+    let kind = w.step_with(app, mut sh, ui.OutlineText {}, main_draw_app)
+    if kind is ui.engine.FrameKind.Idle { return 0u64 }
+    w.node_count()
+}
+
 priv fn declared_window_count(s: blithub.state.State) -> u64 {
     let sh = ui.app.Shell.new<blithub.state.WinId, blithub.state.Msg>()
     blithub.shell(s, mut sh)
@@ -714,6 +731,241 @@ test "dashboard apply updates data, rate limit, and countdown" {
     }
     assert s.repo_input.value == "cli/cli"
     assert s.seconds_until_poll == s.poll_cfg.interval_secs
+}
+
+// ---------------------------------------------------------------------------
+// Project picker, focus navigation, keybindings, and modals
+// ---------------------------------------------------------------------------
+
+test "project picker startup behavior restores last workspace and cli dir" {
+    let s0 = blithub.state.init_state(blithub.model.AppConfig {}, blithub.config.CliArgs {}, "/tmp/blithub-test-config.json")
+    assert s0.active_modal is .ProjectPicker
+    assert s0.workspace_dir == ""
+    assert s0.workspace_input.value == ""
+    assert s0.focused_panel is .Prs
+
+    let cfg = blithub.model.AppConfig {
+        last_workspace_dir: "/home/jj/work"
+        recent_workspaces: ["/home/jj/work", "/home/jj/other"]
+    }
+    let s1 = blithub.state.init_state(cfg, blithub.config.CliArgs {}, "/tmp/blithub-test-config.json")
+    assert !(s1.active_modal is .ProjectPicker)
+    assert s1.workspace_dir == "/home/jj/work"
+    assert s1.workspace_input.value == "/home/jj/work"
+    assert s1.recent_workspaces.len() == 2u64
+    assert blithub.state.to_app_config(s1).last_workspace_dir == "/home/jj/work"
+    assert blithub.state.to_app_config(s1).recent_workspaces.len() == 2u64
+
+    let cli_dir = blithub.config.CliArgs { dir: "/tmp/demo" }
+    let s2 = blithub.state.init_state(blithub.model.AppConfig {}, cli_dir, "/tmp/blithub-test-config.json")
+    assert !(s2.active_modal is .ProjectPicker)
+    assert s2.workspace_dir == "/tmp/demo"
+    assert s2.workspace_input.value == "/tmp/demo"
+
+    let cli_repo = blithub.config.CliArgs { repo: "acme/widgets" }
+    let s3 = blithub.state.init_state(blithub.model.AppConfig {}, cli_repo, "/tmp/blithub-test-config.json")
+    assert !(s3.active_modal is .ProjectPicker)
+
+    // cli.dir overrides the last workspace directory.
+    let cli_override = blithub.config.CliArgs { dir: "/tmp/override" }
+    let cfg_ws = blithub.model.AppConfig { last_workspace_dir: "/home/jj/work" }
+    let s4 = blithub.state.init_state(cfg_ws, cli_override, "/tmp/blithub-test-config.json")
+    assert s4.workspace_dir == "/tmp/override"
+    assert s4.workspace_input.value == "/tmp/override"
+}
+
+test "focused panel navigation, cycling, pop-outs, and browser open" {
+    let s = sample_state()
+    assert s.focused_panel is .Prs
+
+    let a1 = dispatch(mut s, .MoveSelection { delta: 1 })
+    match move a1 {
+        .LoadPrDetail { number } => assert number == 7u64,
+        _ => assert false,
+    }
+    match s.selected {
+        .Pr { number } => assert number == 7u64,
+        _ => assert false,
+    }
+    assert s.loading_detail
+
+    let a2 = dispatch(mut s, .MoveSelection { delta: 1 })
+    match move a2 {
+        .LoadPrDetail { number } => assert number == 8u64,
+        _ => assert false,
+    }
+    let a3 = dispatch(mut s, .MoveSelection { delta: 1 })
+    match move a3 {
+        .LoadPrDetail { number } => assert number == 8u64,
+        _ => assert false,
+    }
+    let a4 = dispatch(mut s, .MoveSelection { delta: -1 })
+    match move a4 {
+        .LoadPrDetail { number } => assert number == 7u64,
+        _ => assert false,
+    }
+
+    let af = dispatch(mut s, .FocusPanel { panel: .Issues })
+    assert af is .None
+    assert s.focused_panel is .Issues
+    let ai = dispatch(mut s, .MoveSelection { delta: 1 })
+    match move ai {
+        .LoadIssueDetail { number } => assert number == 12u64,
+        _ => assert false,
+    }
+
+    s.focused_panel = .Projects
+    let ap = dispatch(mut s, .MoveSelection { delta: 1 })
+    assert ap is .None
+    match s.selected {
+        .ProjectItem { index } => assert index == 0u64,
+        _ => assert false,
+    }
+    let ap2 = dispatch(mut s, .MoveSelection { delta: 1 })
+    assert ap2 is .None
+    match s.selected {
+        .ProjectItem { index } => assert index == 1u64,
+        _ => assert false,
+    }
+
+    s.focused_panel = .Issues
+    let _ = dispatch(mut s, .CycleFocusedPanel)
+    assert s.focused_panel is .Prs
+    let _ = dispatch(mut s, .CycleFocusedPanel)
+    assert s.focused_panel is .Projects
+    let _ = dispatch(mut s, .CycleFocusedPanel)
+    assert s.focused_panel is .Issues
+
+    let a_pop_prs = dispatch(mut s, .TogglePopoutPanel { panel: .Prs })
+    assert a_pop_prs is .SaveConfig && s.popped_prs
+    s.focused_panel = .Prs
+    let _ = dispatch(mut s, .CycleFocusedPanel)
+    assert s.focused_panel is .Issues
+    let a_dock_prs = dispatch(mut s, .TogglePopoutPanel { panel: .Prs })
+    assert a_dock_prs is .None && !s.popped_prs
+    let a_pop_proj = dispatch(mut s, .TogglePopoutPanel { panel: .Projects })
+    assert a_pop_proj is .SaveConfig && s.popped_projects
+    let a_det = dispatch(mut s, .TogglePopoutDetail)
+    assert a_det is .None && s.popped_detail
+    let a_det2 = dispatch(mut s, .TogglePopoutDetail)
+    assert a_det2 is .None && !s.popped_detail
+
+    let _ = dispatch(mut s, .SelectPr { number: 7u64 })
+    let ab = dispatch(mut s, .OpenSelectedInBrowser)
+    match move ab {
+        .OpenUrl { url } => assert url == "https://example.com/acme/widgets/pull/7",
+        _ => assert false,
+    }
+    let _ = dispatch(mut s, .SelectIssue { number: 12u64 })
+    let abi = dispatch(mut s, .OpenSelectedInBrowser)
+    match move abi {
+        .OpenUrl { url } => assert url == "https://example.com/acme/widgets/issues/12",
+        _ => assert false,
+    }
+    let _ = dispatch(mut s, .SelectProjectItem { index: 1u64 })
+    let abp = dispatch(mut s, .OpenSelectedInBrowser)
+    match move abp {
+        .OpenUrl { url } => assert url == "https://example.com/acme/widgets/pull/7",
+        _ => assert false,
+    }
+    s.selected = .None
+    let abn = dispatch(mut s, .OpenSelectedInBrowser)
+    assert abn is .None
+}
+
+test "workspace selection, browse actions, and modal open action" {
+    let s = sample_state()
+    s.workspace_error = "old error"
+    let a = dispatch(mut s, .SelectWorkspace { path: "/tmp/project-a" })
+    match move a {
+        .SelectWorkspaceDir { dir } => assert dir == "/tmp/project-a",
+        _ => assert false,
+    }
+    assert s.workspace_dir == "/tmp/project-a"
+    assert s.workspace_input.value == "/tmp/project-a"
+    assert s.workspace_error == ""
+    assert !(s.active_modal is .ProjectPicker)
+    assert s.recent_workspaces.len() >= 1u64
+    assert s.recent_workspaces[0] == "/tmp/project-a"
+
+    let _ = dispatch(mut s, .SelectWorkspace { path: "/tmp/project-a" })
+    assert s.recent_workspaces.len() == 1u64
+    let _ = dispatch(mut s, .SelectWorkspace { path: "/tmp/project-b" })
+    assert s.recent_workspaces[0] == "/tmp/project-b"
+    assert s.recent_workspaces[1] == "/tmp/project-a"
+
+    let ae = dispatch(mut s, .SelectWorkspace { path: "   " })
+    assert ae is .None
+    assert s.workspace_error.len() > 0u64
+
+    s.workspace_input.set("  /tmp/typed  ")
+    let asub = dispatch(mut s, .SubmitWorkspaceInput)
+    match move asub {
+        .SelectWorkspaceDir { dir } => assert dir == "/tmp/typed",
+        _ => assert false,
+    }
+
+    let ab = dispatch(mut s, .BrowseWorkspaceInput)
+    match move ab {
+        .BrowseDir { dir } => assert dir == "/tmp/typed",
+        _ => assert false,
+    }
+    let ad = dispatch(mut s, .BrowseDirectory { path: "/tmp/other" })
+    match move ad {
+        .BrowseDir { dir } => assert dir == "/tmp/other",
+        _ => assert false,
+    }
+    s.browse_dir = "/tmp/other/sub"
+    let ap = dispatch(mut s, .BrowseParent)
+    match move ap {
+        .BrowseDir { dir } => assert dir == "/tmp/other",
+        _ => assert false,
+    }
+    let ah = dispatch(mut s, .BrowseHome)
+    match move ah {
+        .BrowseDir { dir } => assert dir == "~",
+        _ => assert false,
+    }
+
+    s.workspace_dir = "/tmp/project-b"
+    let aopen = dispatch(mut s, .OpenModal { modal: .ProjectPicker })
+    match move aopen {
+        .BrowseDir { dir } => assert dir == "/tmp/project-b",
+        _ => assert false,
+    }
+    assert s.active_modal is .ProjectPicker
+}
+
+test "project picker, keybindings, and 12-theme picker render headless" {
+    let s = sample_state()
+    s.active_modal = .ProjectPicker
+    s.workspace_input.set("/home/jj/work")
+    s.browse_dir = "/home/jj/work"
+    s.workspace_dir = "/home/jj/work"
+    s.recent_workspaces = ["/home/jj/work", "/home/jj/other"]
+    s.dir_entries = [
+        blithub.model.DirEntryInfo { name: "blithub-client", path: "/home/jj/work/blithub-client", is_git_repo: true },
+        blithub.model.DirEntryInfo { name: "notes", path: "/home/jj/work/notes", is_git_repo: false },
+    ]
+    assert headless_main_nodes(s) > 0u64
+
+    let s_err = s.clone()
+    s_err.workspace_error = "Directory does not exist: /nope"
+    s_err.dir_entries = []
+    assert headless_main_nodes(s_err) > 0u64
+
+    let sk = sample_state()
+    sk.active_modal = .Keybindings
+    assert headless_main_nodes(sk) > 0u64
+
+    let themes = blithub.theme.all_themes()
+    assert themes.len() == 12u64
+    for i in 0..themes.len() {
+        let st = sample_state()
+        st.active_modal = .ThemePicker
+        st.theme = themes[i]
+        assert headless_main_nodes(st) > 0u64
+    }
 }
 
 // ---------------------------------------------------------------------------

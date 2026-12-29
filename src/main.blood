@@ -27,7 +27,10 @@ priv fn usage_text() -> str {
     out.push("\n")
     out.push("Options:\n")
     out.push("  -R, --repo <owner/repo>   Repository to show (default: detect from current git repo)\n")
-    out.push("  -t, --theme <slug>        Theme: obsidian-mint, midnight-tokyo, nord-frost, gruvbox-warm, github-light, solarized-light\n")
+    out.push("  -d, --dir <path>          Working directory for the project (expands ~; remembers last used)\n")
+    out.push("  -t, --theme <slug>        Theme (12 built-in): obsidian-mint, midnight-tokyo, nord-frost,\n")
+    out.push("                            gruvbox-warm, github-light, solarized-light, catppuccin-mocha,\n")
+    out.push("                            dracula, rose-pine, one-dark-pro, kanagawa-wave, catppuccin-latte\n")
     out.push("  -p, --poll <seconds>      Poll interval in seconds (0 disables polling; clamped to 10..3600)\n")
     out.push("  -w, --window <view>       Open a panel popped out: issues | prs | projects | detail\n")
     out.push("      --smoke-fetch         Fetch the dashboard once via gh, print a summary line, and exit\n")
@@ -61,7 +64,21 @@ priv fn apply_rate_limit(mut s: blithub.state.State, move rl: Option<blithub.mod
     }
 }
 
-priv fn apply_worker_event(mut s: blithub.state.State, move ev: blithub.poller.WorkerEvent) -> Option<blithub.poller.WorkerCmd> {
+priv fn save_state_config(mut s: blithub.state.State) needs { std.sys.Fs } {
+    if s.config_path.len() > 0 {
+        let saved = try {
+            blithub.config.save_config(s.config_path, blithub.state.to_app_config(s))?
+            true
+        } catch {
+            std.sys.IoError { .. } => false,
+        }
+        if !saved {
+            s.last_error = "Failed to save config"
+        }
+    }
+}
+
+priv fn apply_worker_event(mut s: blithub.state.State, move ev: blithub.poller.WorkerEvent) -> Option<blithub.poller.WorkerCmd> needs { std.sys.Fs } {
     match move ev {
         .PollStarted => {
             if s.repo.is_some() {
@@ -133,20 +150,22 @@ priv fn apply_worker_event(mut s: blithub.state.State, move ev: blithub.poller.W
         }
         .WorkspaceRepoDetected { dir, repo, error } => {
             let _ = dir
+            s.workspace_error = error.clone()
             match repo {
                 .Some(r) => {
                     let key = "${r.owner}/${r.name}"
                     s.repo = .Some(r)
                     s.repo_input.set(key)
-                    s.last_error = error
+                    s.last_error = ""
                     s.loading_dashboard = true
                 }
                 .None => {
                     if error.len() > 0 {
-                        s.last_error = error
+                        s.last_error = error.clone()
                     }
                 }
             }
+            save_state_config(mut s)
             .None
         }
     }
@@ -235,11 +254,82 @@ priv fn run_smoke_fetch(cli: blithub.config.CliArgs) -> u8 needs { std.sys.Proce
     0u8
 }
 
-priv fn run_app(move initial_state: blithub.state.State) -> u8 needs { ui.WindowHost, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
+priv fn run_app(move initial_state: blithub.state.State, cli_dir_raw: str, cli_repo_raw: str) -> u8 needs { ui.WindowHost, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.tasks.Tasks } {
     let cmd_ch = std.sync.Channel.new<blithub.poller.WorkerCmd>(32u64)
     let ev_ch = std.sync.Channel.new<blithub.poller.WorkerEvent>(32u64)
     let state = move initial_state
-    let worker_repo = state.repo.clone()
+
+    let ws_trim = std.text.trim(state.workspace_dir)
+    let base_browse = if ws_trim.len() > 0 && blithub.config.dir_exists(ws_trim) {
+        ws_trim.clone()
+    } else {
+        let cwd = std.os.env("PWD") ?? ""
+        if std.text.trim(cwd).len() > 0 { std.text.trim(cwd).clone() } else { blithub.config.home_dir() }
+    }
+    state.browse_dir = base_browse.clone()
+    state.dir_entries = blithub.config.list_subdirectories(base_browse)
+
+    let startup_workspace_dir = ""
+    let startup_fetch_repo = false
+    let has_cli_dir = std.text.trim(cli_dir_raw).len() > 0
+    let has_cli_repo = std.text.trim(cli_repo_raw).len() > 0
+    if has_cli_dir {
+        let expanded = blithub.config.expand_home(cli_dir_raw)
+        if blithub.config.dir_exists(expanded) {
+            state.workspace_dir = expanded.clone()
+            state.workspace_input.set(expanded.clone())
+            state.recent_workspaces = blithub.config.record_recent_workspace(state.recent_workspaces.clone(), expanded.clone())
+            state.workspace_error = ""
+            state.active_modal = .None
+            state.browse_dir = expanded.clone()
+            state.dir_entries = blithub.config.list_subdirectories(expanded.clone())
+            state.loading_dashboard = true
+            save_state_config(mut state)
+            startup_workspace_dir = expanded.clone()
+        } else {
+            state.workspace_error = "Directory does not exist: ${expanded}"
+            state.workspace_input.set(expanded.clone())
+            state.active_modal = .ProjectPicker
+        }
+    } else if has_cli_repo {
+        match state.repo.clone() {
+            .Some(r) => {
+                let _ = r
+                state.loading_dashboard = true
+                startup_fetch_repo = true
+            }
+            .None => {
+                state.last_error = "Invalid repo (expected owner/name)"
+                state.active_modal = .ProjectPicker
+            }
+        }
+    } else if std.text.trim(state.workspace_dir).len() > 0 {
+        let ws_expanded = blithub.config.expand_home(state.workspace_dir)
+        if blithub.config.dir_exists(ws_expanded) {
+            state.workspace_dir = ws_expanded.clone()
+            state.workspace_input.set(ws_expanded.clone())
+            state.workspace_error = ""
+            state.active_modal = .None
+            state.browse_dir = ws_expanded.clone()
+            state.dir_entries = blithub.config.list_subdirectories(ws_expanded.clone())
+            state.loading_dashboard = true
+            startup_workspace_dir = ws_expanded.clone()
+        } else {
+            state.workspace_error = "Directory does not exist: ${ws_expanded}"
+            state.active_modal = .ProjectPicker
+        }
+    } else if state.repo.is_some() {
+        state.loading_dashboard = true
+        startup_fetch_repo = true
+    } else {
+        state.active_modal = .ProjectPicker
+    }
+
+    let worker_repo: Option<blithub.model.RepoRef> = if startup_workspace_dir.len() > 0 {
+        .None
+    } else {
+        state.repo.clone()
+    }
     let worker_poll = copy_poll_cfg(state.poll_cfg)
 
     let code = scope {
@@ -247,18 +337,19 @@ priv fn run_app(move initial_state: blithub.state.State) -> u8 needs { ui.Window
             blithub.poller.run_worker(cmd_ch, ev_ch, worker_repo, worker_poll)
         }
 
-        match state.repo.clone() {
-            .Some(r) => {
-                state.loading_dashboard = true
-                let _ = std.sync.Channel.try_send(cmd_ch, blithub.poller.WorkerCmd.FetchDashboard {
-                    repo: r
-                    pr_state: state.pr_state
-                    issue_state: state.issue_state
-                    selected_project_number: state.selected_project_number
-                })
-            }
-            .None => {
-                let _ = std.sync.Channel.try_send(cmd_ch, blithub.poller.WorkerCmd.DetectDefaults)
+        if startup_workspace_dir.len() > 0 {
+            let _ = std.sync.Channel.try_send(cmd_ch, blithub.poller.WorkerCmd.SelectWorkspaceDir { dir: startup_workspace_dir.clone() })
+        } else if startup_fetch_repo {
+            match state.repo.clone() {
+                .Some(r) => {
+                    let _ = std.sync.Channel.try_send(cmd_ch, blithub.poller.WorkerCmd.FetchDashboard {
+                        repo: r
+                        pr_state: state.pr_state
+                        issue_state: state.issue_state
+                        selected_project_number: state.selected_project_number
+                    })
+                }
+                .None => {}
             }
         }
 
@@ -344,20 +435,51 @@ priv fn run_app(move initial_state: blithub.state.State) -> u8 needs { ui.Window
                                     let _ = std.sync.Channel.try_send(cmd_ch, blithub.poller.WorkerCmd.UpdatePollConfig { cfg })
                                 }
                                 .SaveConfig => {
-                                    if s.config_path.len() > 0 {
-                                        let saved = try {
-                                            blithub.config.save_config(s.config_path, blithub.state.to_app_config(s))?
-                                            true
-                                        } catch {
-                                            std.sys.IoError { .. } => false
-                                        }
-                                        if !saved {
-                                            s.last_error = "Failed to save config"
-                                        }
-                                    }
+                                    save_state_config(mut s)
                                 }
                                 .OpenUrl { url } => {
                                     let _ = blithub.config.open_url_in_browser(url)
+                                }
+                                .SelectWorkspaceDir { dir } => {
+                                    let expanded = blithub.config.expand_home(dir)
+                                    if !blithub.config.dir_exists(expanded) {
+                                        s.workspace_error = "Directory does not exist: ${expanded}"
+                                        s.workspace_input.set(expanded.clone())
+                                        s.active_modal = .ProjectPicker
+                                    } else {
+                                        s.workspace_dir = expanded.clone()
+                                        s.workspace_input.set(expanded.clone())
+                                        s.recent_workspaces = blithub.config.record_recent_workspace(s.recent_workspaces.clone(), expanded.clone())
+                                        s.workspace_error = ""
+                                        s.browse_dir = expanded.clone()
+                                        s.dir_entries = blithub.config.list_subdirectories(expanded.clone())
+                                        s.active_modal = .None
+                                        s.loading_dashboard = true
+                                        save_state_config(mut s)
+                                        let _ = std.sync.Channel.try_send(cmd_ch, blithub.poller.WorkerCmd.SelectWorkspaceDir { dir: expanded })
+                                    }
+                                }
+                                .BrowseDir { dir } => {
+                                    let raw = std.text.trim(dir).clone()
+                                    let expanded = if raw.len() == 0 {
+                                        blithub.config.home_dir()
+                                    } else {
+                                        blithub.config.expand_home(raw)
+                                    }
+                                    let target = if std.text.trim(expanded).len() == 0 {
+                                        blithub.config.home_dir()
+                                    } else {
+                                        expanded
+                                    }
+                                    s.browse_dir = target.clone()
+                                    s.workspace_input.set(target.clone())
+                                    if blithub.config.dir_exists(target) {
+                                        s.dir_entries = blithub.config.list_subdirectories(target)
+                                        s.workspace_error = ""
+                                    } else {
+                                        s.dir_entries = []
+                                        s.workspace_error = "Directory does not exist: ${target}"
+                                    }
                                 }
                             }
                         }
@@ -408,8 +530,10 @@ priv fn cli_dispatch() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std
 
     let cfg_path = blithub.config.config_path()
     let cfg = blithub.config.load_config(cfg_path)
+    let cli_dir_raw = cli.dir.clone()
+    let cli_repo_raw = cli.repo.clone()
     let state = blithub.state.init_state(cfg, cli, cfg_path)
-    run_app(move state)
+    run_app(move state, cli_dir_raw, cli_repo_raw)
 }
 
 pub fn main() -> u8 {

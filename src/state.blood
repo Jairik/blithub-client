@@ -12,7 +12,7 @@ pub enum SelectedItem {
 }
 
 @derive(Copy, Eq)
-pub enum ActiveModal { None, ThemePicker, PollSettings }
+pub enum ActiveModal { None, ThemePicker, PollSettings, ProjectPicker, Keybindings }
 
 pub enum StateAction {
     None
@@ -23,6 +23,8 @@ pub enum StateAction {
     SyncPollConfig
     SaveConfig
     OpenUrl { url: str }
+    SelectWorkspaceDir { dir: str }
+    BrowseDir { dir: str }
 }
 
 pub enum Msg {
@@ -37,6 +39,19 @@ pub enum Msg {
     ClearSearch
     PollCustomChanged { change: ui.FieldChange }
     ApplyCustomPoll
+    WorkspaceInputChanged { change: ui.FieldChange }
+    SubmitWorkspaceInput
+    BrowseWorkspaceInput
+    BrowseDirectory { path: str }
+    BrowseParent
+    BrowseHome
+    SelectWorkspace { path: str }
+    FocusPanel { panel: blithub.model.PanelKind }
+    CycleFocusedPanel
+    MoveSelection { delta: i64 }
+    OpenSelectedInBrowser
+    TogglePopoutPanel { panel: blithub.model.PanelKind }
+    TogglePopoutDetail
     TogglePanel { panel: blithub.model.PanelKind }
     PopOutPanel { panel: blithub.model.PanelKind }
     DockPanel { panel: blithub.model.PanelKind }
@@ -70,6 +85,13 @@ pub struct State {
     pub repo_input: ui.TextField = ui.TextField {}
     pub search_input: ui.TextField = ui.TextField {}
     pub poll_custom_input: ui.TextField = ui.TextField {}
+    pub workspace_input: ui.TextField = ui.TextField {}
+    pub focused_panel: blithub.model.PanelKind = .Prs
+    pub workspace_dir: str = ""
+    pub recent_workspaces: Vec<str> = []
+    pub browse_dir: str = ""
+    pub dir_entries: Vec<blithub.model.DirEntryInfo> = []
+    pub workspace_error: str = ""
     pub theme: blithub.theme.ThemeId = .ObsidianMint
     pub density: blithub.model.Density = .Compact
     pub poll_cfg: blithub.model.PollConfig = blithub.model.PollConfig {}
@@ -180,6 +202,21 @@ pub fn init_state(cfg: blithub.model.AppConfig, cli: blithub.config.CliArgs, con
     let rate_limit = blithub.model.RateLimitInfo {}
     let seconds_until_poll = blithub.model.effective_poll_secs(poll_cfg, rate_limit)
 
+    let cli_dir = std.text.trim(cli.dir)
+    let workspace_dir = if cli_dir.len() > 0 {
+        cli_dir.clone()
+    } else {
+        std.text.trim(cfg.last_workspace_dir).clone()
+    }
+    let recent_workspaces = cfg.recent_workspaces.clone()
+    let workspace_input = ui.TextField {}
+    workspace_input.set(workspace_dir.clone())
+    let active_modal: ActiveModal = if std.text.trim(repo_raw).len() == 0 && workspace_dir.len() == 0 {
+        .ProjectPicker
+    } else {
+        .None
+    }
+
     let repo_input = ui.TextField {}
     repo_input.set(repo_key)
     let search_input = ui.TextField {}
@@ -193,6 +230,13 @@ pub fn init_state(cfg: blithub.model.AppConfig, cli: blithub.config.CliArgs, con
         repo_input
         search_input
         poll_custom_input
+        workspace_input
+        focused_panel: .Prs
+        workspace_dir
+        recent_workspaces
+        browse_dir: ""
+        dir_entries: []
+        workspace_error: ""
         theme
         density
         poll_cfg
@@ -222,7 +266,7 @@ pub fn init_state(cfg: blithub.model.AppConfig, cli: blithub.config.CliArgs, con
         last_error: ""
         warning: ""
         seconds_until_poll
-        active_modal: .None
+        active_modal
         window_focused: true
         config_path: config_path.clone()
     }
@@ -251,6 +295,195 @@ pub fn to_app_config(s: State) -> blithub.model.AppConfig {
         split_left: s.split_left
         split_mid: s.split_mid
         recent_repos: []
+        last_workspace_dir: s.workspace_dir.clone()
+        recent_workspaces: s.recent_workspaces.clone()
+    }
+}
+
+priv fn initial_browse_dir(s: State) -> str {
+    let ws = std.text.trim(s.workspace_dir)
+    if ws.len() > 0 { return ws.clone() }
+    let bd = std.text.trim(s.browse_dir)
+    if bd.len() > 0 { bd.clone() } else { "~" }
+}
+
+priv fn docked_panel_kinds(s: State) -> Vec<blithub.model.PanelKind> {
+    let out: Vec<blithub.model.PanelKind> = []
+    if s.show_issues && !s.popped_issues { out.push(.Issues) }
+    if s.show_prs && !s.popped_prs { out.push(.Prs) }
+    if s.show_projects && !s.popped_projects { out.push(.Projects) }
+    out
+}
+
+priv fn cycle_focused_panel(mut s: State) {
+    let order = docked_panel_kinds(s)
+    if order.len() == 0u64 { return }
+    let cur_ix = 0u64
+    let found = false
+    for i in 0..order.len() {
+        if order[i] == s.focused_panel {
+            cur_ix = i
+            found = true
+        }
+    }
+    let next_ix = if found { (cur_ix + 1u64) % order.len() } else { 0u64 }
+    s.focused_panel = order[next_ix]
+}
+
+priv fn move_selection_prs(mut s: State, delta: i64) -> StateAction {
+    let items = filtered_prs(s)
+    let n = items.len()
+    if n == 0u64 { return StateAction.None }
+    let cur: Option<i64> = match s.selected {
+        .Pr { number } => {
+            let idx = 0u64
+            let found = false
+            for i in 0..n {
+                if items[i].number == number {
+                    idx = i
+                    found = true
+                    break
+                }
+            }
+            if found { .Some(idx.to_i64()) } else { .None }
+        }
+        _ => .None,
+    }
+    let max_i = (n - 1u64).to_i64()
+    let next = match cur {
+        .Some(c) => {
+            let raw = c + delta
+            if raw < 0i64 { 0i64 } else if raw > max_i { max_i } else { raw }
+        }
+        .None => if delta < 0i64 { max_i } else { 0i64 },
+    }
+    let number = items[next.to_u64()].number
+    s.selected = .Pr { number }
+    s.pr_detail = .None
+    s.issue_detail = .None
+    s.loading_detail = true
+    StateAction.LoadPrDetail { number }
+}
+
+priv fn move_selection_issues(mut s: State, delta: i64) -> StateAction {
+    let items = filtered_issues(s)
+    let n = items.len()
+    if n == 0u64 { return StateAction.None }
+    let cur: Option<i64> = match s.selected {
+        .Issue { number } => {
+            let idx = 0u64
+            let found = false
+            for i in 0..n {
+                if items[i].number == number {
+                    idx = i
+                    found = true
+                    break
+                }
+            }
+            if found { .Some(idx.to_i64()) } else { .None }
+        }
+        _ => .None,
+    }
+    let max_i = (n - 1u64).to_i64()
+    let next = match cur {
+        .Some(c) => {
+            let raw = c + delta
+            if raw < 0i64 { 0i64 } else if raw > max_i { max_i } else { raw }
+        }
+        .None => if delta < 0i64 { max_i } else { 0i64 },
+    }
+    let number = items[next.to_u64()].number
+    s.selected = .Issue { number }
+    s.issue_detail = .None
+    s.pr_detail = .None
+    s.loading_detail = true
+    StateAction.LoadIssueDetail { number }
+}
+
+priv fn project_item_original_index(s: State, id: str) -> Option<u64> {
+    let i = 0u64
+    while i < s.project_items.len() {
+        if s.project_items[i].id == id { return .Some(i) }
+        i += 1u64
+    }
+    .None
+}
+
+priv fn move_selection_projects(mut s: State, delta: i64) -> StateAction {
+    let items = filtered_project_items(s)
+    let n = items.len()
+    if n == 0u64 { return StateAction.None }
+    let cur: Option<i64> = match s.selected {
+        .ProjectItem { index } => {
+            if index < s.project_items.len() {
+                let id = s.project_items[index].id.clone()
+                let idx = 0u64
+                let found = false
+                for i in 0..n {
+                    if items[i].id == id {
+                        idx = i
+                        found = true
+                        break
+                    }
+                }
+                if found { .Some(idx.to_i64()) } else { .None }
+            } else {
+                .None
+            }
+        }
+        _ => .None,
+    }
+    let max_i = (n - 1u64).to_i64()
+    let next = match cur {
+        .Some(c) => {
+            let raw = c + delta
+            if raw < 0i64 { 0i64 } else if raw > max_i { max_i } else { raw }
+        }
+        .None => if delta < 0i64 { max_i } else { 0i64 },
+    }
+    let target_id = items[next.to_u64()].id.clone()
+    match project_item_original_index(s, target_id) {
+        .Some(orig) => {
+            s.selected = .ProjectItem { index: orig }
+            s.loading_detail = false
+            s.pr_detail = .None
+            s.issue_detail = .None
+            StateAction.None
+        }
+        .None => StateAction.None,
+    }
+}
+
+priv fn selected_url_in_state(s: State) -> str {
+    match s.selected {
+        .Pr { number } => {
+            let i = 0u64
+            while i < s.prs.len() {
+                if s.prs[i].number == number {
+                    return std.text.trim(s.prs[i].url).clone()
+                }
+                i += 1u64
+            }
+            ""
+        }
+        .Issue { number } => {
+            let i = 0u64
+            while i < s.issues.len() {
+                if s.issues[i].number == number {
+                    return std.text.trim(s.issues[i].url).clone()
+                }
+                i += 1u64
+            }
+            ""
+        }
+        .ProjectItem { index } => {
+            if index < s.project_items.len() {
+                std.text.trim(s.project_items[index].url).clone()
+            } else {
+                ""
+            }
+        }
+        .None => "",
     }
 }
 
@@ -345,6 +578,111 @@ pub fn apply_msg(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> StateAc
                 }
             }
         }
+        .WorkspaceInputChanged { change } => {
+            let _ = s.workspace_input.apply_change(change)
+            StateAction.None
+        }
+        .SubmitWorkspaceInput => {
+            let path = std.text.trim(s.workspace_input.value).clone()
+            if path.len() == 0 {
+                s.workspace_error = "Enter a project directory"
+                StateAction.None
+            } else {
+                s.workspace_dir = path.clone()
+                s.recent_workspaces = blithub.config.record_recent_workspace(s.recent_workspaces.clone(), path.clone())
+                s.workspace_input.set(path.clone())
+                s.workspace_error = ""
+                s.active_modal = .None
+                StateAction.SelectWorkspaceDir { dir: path }
+            }
+        }
+        .BrowseWorkspaceInput => {
+            StateAction.BrowseDir { dir: s.workspace_input.value.clone() }
+        }
+        .BrowseDirectory { path } => {
+            StateAction.BrowseDir { dir: path }
+        }
+        .BrowseParent => {
+            StateAction.BrowseDir { dir: blithub.config.parent_dir(s.browse_dir) }
+        }
+        .BrowseHome => {
+            StateAction.BrowseDir { dir: "~" }
+        }
+        .SelectWorkspace { path } => {
+            let dir = std.text.trim(path).clone()
+            if dir.len() == 0 {
+                s.workspace_error = "Enter a project directory"
+                StateAction.None
+            } else {
+                s.workspace_dir = dir.clone()
+                s.recent_workspaces = blithub.config.record_recent_workspace(s.recent_workspaces.clone(), dir.clone())
+                s.workspace_input.set(dir.clone())
+                s.workspace_error = ""
+                s.active_modal = .None
+                StateAction.SelectWorkspaceDir { dir }
+            }
+        }
+        .FocusPanel { panel } => {
+            s.focused_panel = panel
+            StateAction.None
+        }
+        .CycleFocusedPanel => {
+            cycle_focused_panel(mut s)
+            StateAction.None
+        }
+        .MoveSelection { delta } => {
+            match s.focused_panel {
+                .Prs => move_selection_prs(mut s, delta),
+                .Issues => move_selection_issues(mut s, delta),
+                .Projects => move_selection_projects(mut s, delta),
+            }
+        }
+        .OpenSelectedInBrowser => {
+            let url = selected_url_in_state(s)
+            if url.len() > 0 {
+                StateAction.OpenUrl { url }
+            } else {
+                StateAction.None
+            }
+        }
+        .TogglePopoutPanel { panel } => {
+            match panel {
+                .Issues => {
+                    if s.popped_issues {
+                        s.popped_issues = false
+                        StateAction.None
+                    } else {
+                        s.popped_issues = true
+                        s.show_issues = true
+                        StateAction.SaveConfig
+                    }
+                }
+                .Prs => {
+                    if s.popped_prs {
+                        s.popped_prs = false
+                        StateAction.None
+                    } else {
+                        s.popped_prs = true
+                        s.show_prs = true
+                        StateAction.SaveConfig
+                    }
+                }
+                .Projects => {
+                    if s.popped_projects {
+                        s.popped_projects = false
+                        StateAction.None
+                    } else {
+                        s.popped_projects = true
+                        s.show_projects = true
+                        StateAction.SaveConfig
+                    }
+                }
+            }
+        }
+        .TogglePopoutDetail => {
+            s.popped_detail = !s.popped_detail
+            StateAction.None
+        }
         .TogglePanel { panel } => {
             match panel {
                 .Issues => s.show_issues = !s.show_issues,
@@ -432,8 +770,14 @@ pub fn apply_msg(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> StateAc
             StateAction.SaveConfig
         }
         .OpenModal { modal } => {
-            s.active_modal = modal
-            StateAction.None
+            if modal is .ProjectPicker {
+                s.active_modal = modal
+                s.workspace_error = ""
+                StateAction.BrowseDir { dir: initial_browse_dir(s) }
+            } else {
+                s.active_modal = modal
+                StateAction.None
+            }
         }
         .CloseModal => {
             s.active_modal = .None

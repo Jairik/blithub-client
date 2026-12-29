@@ -8,7 +8,8 @@ A native GitHub browser/desktop client written in 100% [Blood](https://github.co
 
 - Side-by-side **Issues**, **Pull Requests**, and **Projects** panels with draggable split dividers and persisted layout.
 - Native **multi-window** support: pop any panel or the detail view into its own OS window and dock it back from the window close button or the Dock Back control.
-- **6 themes** (Obsidian Mint, Midnight Tokyo, Nord Frost, Gruvbox Warm, GitHub Light, Solarized Light) with a **Compact / Comfortable density** toggle.
+- **12 themes** in a 2-column picker (Obsidian Mint, Midnight Tokyo, Nord Frost, Gruvbox Warm, GitHub Light, Solarized Light, Catppuccin Mocha, Dracula, Rose Pine, One Dark Pro, Kanagawa Wave, Catppuccin Latte) with a **Compact / Comfortable density** toggle.
+- **Project Picker** with recent projects, directory browsing, `[git]` repo badges, and a remembered last-used workspace directory (`--dir` overrides it on launch).
 - Configurable polling presets (Off, 15s, 30s, 60s, 2m, 5m, custom) with focus-aware pausing and **adaptive GraphQL rate-limit backoff** (2x under 20% remaining, 4x under 10%, paused under 5%), plus a live quota HUD.
 - Background `gh` worker with non-blocking dashboard, PR/issue detail, and project item fetches.
 - Headless UI tests and a `--smoke-fetch` CLI mode for verifying the real `gh` GraphQL backend without a display.
@@ -23,8 +24,11 @@ blood test
 blood build blithub.main -o blithub-client --release
 
 ./blithub-client --repo owner/repo
+./blithub-client --dir ~/work/my-project
 ./blithub-client --smoke-fetch --repo cli/cli
 ```
+
+On launch, BLithub uses the `--dir` workspace if provided, otherwise the last-used workspace directory, otherwise the repository from `--repo` (or the saved repo), and opens the **Project Picker** automatically on a first run with no saved workspace or repo.
 
 `--smoke-fetch` runs one dashboard GraphQL query (open PRs, open issues, projects, rate limit) and prints a summary line:
 
@@ -38,28 +42,38 @@ Configuration is stored at `${XDG_CONFIG_HOME:-~/.config}/blithub-client/config.
 
 On macOS use `Cmd`; on Linux `ui.Mods { cmd: true }` maps to `Ctrl`.
 
+On macOS use `Cmd`; on Linux `Cmd` maps to `Ctrl`. Press `Cmd/Ctrl+/` (or the toolbar `?` button) for the in-app cheat sheet.
+
 | Shortcut | Action |
 | --- | --- |
-| `Cmd/Ctrl+R` | Refresh dashboard now |
-| `Cmd/Ctrl+1` | Toggle Issues panel |
-| `Cmd/Ctrl+2` | Toggle Pull Requests panel |
-| `Cmd/Ctrl+3` | Toggle Projects panel |
-| `Cmd/Ctrl+T` | Cycle to the next theme |
-| `Cmd/Ctrl+P` | Open poll settings |
+| `↑` / `↓` | Move selection in the focused panel (loads detail lazily) |
+| `Tab` | Cycle focus across docked visible panels |
 | `Esc` | Close the active modal, or clear the selected detail |
+| `Cmd/Ctrl+R` | Refresh dashboard now |
+| `Cmd/Ctrl+O` | Open the Project Picker |
+| `Cmd/Ctrl+1` / `2` / `3` | Toggle Issues / Pull Requests / Projects panels |
+| `Cmd/Ctrl+Shift+1` / `2` / `3` | Pop out or dock Issues / Pull Requests / Projects |
+| `Cmd/Ctrl+Shift+4` | Pop out or dock the Detail panel |
+| `Cmd/Ctrl+T` | Cycle to the next theme |
+| `Cmd/Ctrl+Shift+T` | Open the theme picker (all 12 themes) |
+| `Cmd/Ctrl+P` | Open poll settings |
+| `Cmd/Ctrl+D` | Toggle Compact / Comfortable density |
+| `Cmd/Ctrl+B` | Open selected PR, issue, or project item in the browser |
+| `Cmd/Ctrl+/` | Open the keyboard shortcuts help modal |
 
 ## CLI flags
 
 | Flag | Description |
 | --- | --- |
 | `-R, --repo <owner/repo>` | Repository to show. Defaults to the repository detected from the current directory via `gh repo view`. |
-| `-t, --theme <slug>` | Starting theme: `obsidian-mint`, `midnight-tokyo`, `nord-frost`, `gruvbox-warm`, `github-light`, `solarized-light`. |
+| `-d, --dir <path>` | Working directory for the project (`~` expanded). Saves as the last-used workspace and adds it to recent projects. |
+| `-t, --theme <slug>` | Starting theme: `obsidian-mint`, `midnight-tokyo`, `nord-frost`, `gruvbox-warm`, `github-light`, `solarized-light`, `catppuccin-mocha`, `dracula`, `rose-pine`, `one-dark-pro`, `kanagawa-wave`, `catppuccin-latte`. |
 | `-p, --poll <seconds>` | Poll interval in seconds; `0` disables polling; values are clamped to `10..3600`. |
 | `-w, --window <view>` | Start with a view popped out: `issues`, `prs`, `projects`, or `detail`. |
 | `--smoke-fetch` | Fetch the dashboard once via `gh api graphql`, print the summary line, and exit (`0` ok / `1` error). |
 | `-h, --help` | Print usage and exit. |
 
-`--flag=value` forms (`--repo=owner/repo`, `--theme=nord-frost`, `--poll=60`, `--window=issues`) are also accepted.
+`--flag=value` forms (`--repo=owner/repo`, `--dir=/path/to/project`, `--theme=nord-frost`, `--poll=60`, `--window=issues`) are also accepted.
 
 ## Linux requirements for native windows
 
