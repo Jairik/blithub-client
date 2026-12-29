@@ -108,6 +108,37 @@ priv fn find_byte_from(s: str, from: u64, target: u8) -> Option<u64> {
     .None
 }
 
+priv fn is_ascii_alnum(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+}
+
+priv fn find_underscore_close(s: str, from: u64, delim_len: u64) -> Option<u64> {
+    let n = s.len()
+    let i = from
+    if delim_len == 2u64 {
+        while i + 2u64 <= n {
+            if std.text.matches_at(s, i, "__") {
+                let after = i + 2u64
+                if after >= n || !is_ascii_alnum(std.text.byte(s, after)) {
+                    return .Some(i)
+                }
+            }
+            i += 1u64
+        }
+        return .None
+    }
+    while i < n {
+        if std.text.byte(s, i) == '_' {
+            let after = i + 1u64
+            if after >= n || !is_ascii_alnum(std.text.byte(s, after)) {
+                return .Some(i)
+            }
+        }
+        i += 1u64
+    }
+    .None
+}
+
 priv fn first_token(s: str) -> str {
     let t = std.text.trim(s)
     let i = 0u64
@@ -418,12 +449,33 @@ priv fn split_table_cells(line: str) -> Vec<str> {
     let n = t.len()
     let start = if n > 0u64 && std.text.byte(t, 0u64) == '|' { 1u64 } else { 0u64 }
     let end = if n > start && std.text.byte(t, n - 1u64) == '|' { n - 1u64 } else { n }
-    let inner = sub(t, start, end)
-    let parts = std.text.split(inner, "|")
     let out: Vec<str> = []
-    for p in parts {
-        out.push(std.text.trim(p))
+    let cur = ""
+    let in_code = false
+    let i = start
+    while i < end {
+        let b = std.text.byte(t, i)
+        if b == '`' {
+            in_code = !in_code
+            cur.push("`")
+            i += 1u64
+            continue
+        }
+        if b == '\\' && i + 1u64 < end && std.text.byte(t, i + 1u64) == '|' {
+            cur.push("|")
+            i += 2u64
+            continue
+        }
+        if b == '|' && !in_code {
+            out.push(std.text.trim(cur.clone()))
+            cur = ""
+            i += 1u64
+            continue
+        }
+        cur.push(sub(t, i, i + 1u64))
+        i += 1u64
     }
+    out.push(std.text.trim(cur))
     out
 }
 
@@ -783,13 +835,16 @@ pub fn parse_inlines(text: str) -> Vec<MdSpan> {
             }
         }
         if b == '_' && i + 1u64 < n && std.text.byte(text, i + 1u64) == '_' {
-            if find_sub_from(text, "__", i + 2u64) is .Some(close) {
-                if close > i + 2u64 {
-                    if i > plain_start { out.push(make_span(.Text, sub(text, plain_start, i))) }
-                    out.push(make_span(.Bold, sub(text, i + 2u64, close)))
-                    i = close + 2u64
-                    plain_start = i
-                    continue
+            let can_open = i == 0u64 || !is_ascii_alnum(std.text.byte(text, i - 1u64))
+            if can_open {
+                if find_underscore_close(text, i + 2u64, 2u64) is .Some(close) {
+                    if close > i + 2u64 {
+                        if i > plain_start { out.push(make_span(.Text, sub(text, plain_start, i))) }
+                        out.push(make_span(.Bold, sub(text, i + 2u64, close)))
+                        i = close + 2u64
+                        plain_start = i
+                        continue
+                    }
                 }
             }
         }
@@ -805,13 +860,21 @@ pub fn parse_inlines(text: str) -> Vec<MdSpan> {
             }
         }
         if (b == '*' || b == '_') && i + 1u64 < n {
-            if find_byte_from(text, i + 1u64, b) is .Some(close) {
-                if close > i + 1u64 {
-                    if i > plain_start { out.push(make_span(.Text, sub(text, plain_start, i))) }
-                    out.push(make_span(.Italic, sub(text, i + 1u64, close)))
-                    i = close + 1u64
-                    plain_start = i
-                    continue
+            let can_open = b != '_' || i == 0u64 || !is_ascii_alnum(std.text.byte(text, i - 1u64))
+            if can_open {
+                let close_opt = if b == '_' {
+                    find_underscore_close(text, i + 1u64, 1u64)
+                } else {
+                    find_byte_from(text, i + 1u64, b)
+                }
+                if close_opt is .Some(close) {
+                    if close > i + 1u64 {
+                        if i > plain_start { out.push(make_span(.Text, sub(text, plain_start, i))) }
+                        out.push(make_span(.Italic, sub(text, i + 1u64, close)))
+                        i = close + 1u64
+                        plain_start = i
+                        continue
+                    }
                 }
             }
         }
@@ -1099,15 +1162,21 @@ priv fn draw_table_row<Msg: Clone + Storable>(
     pal: blithub.theme.Palette,
 ) {
     let cell_st = v.style(ui.Style {
-        bg: .Some(bg)
-        border: .Some(pal.border)
-        border_w: 1.0
-        pad: ui.Insets.xy(9.0, 6.0)
+        pad: ui.Insets.xy(10.0, 7.0)
     })
+    let row_st = v.style(ui.Style { bg: .Some(bg) })
+    let hairline_st = v.style(blithub.theme.divider_style(pal))
     let face = if header { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }
     let txt_st = v.style(text_style(pal, 12.0, face, pal.text))
-    v.row(row_key, ui.Box { w: .Fill, h: .Hug, gap: 0.0 }, |mut v| {
+    v.row(row_key, ui.Box { style: row_st, w: .Fill, h: .Hug, gap: 0.0 }, |mut v| {
         for ci in 0..cells.len() {
+            if ci > 0u64 {
+                v.rect("vsep_${ci}", ui.Box {
+                    style: hairline_st
+                    w: .Fixed { pt: 1.0 }
+                    h: .Fill
+                })
+            }
             let cell = flatten_spans(parse_inlines(cells[ci].clone()))
             v.col("c_${ci}", ui.Box { style: cell_st, w: .Fill, h: .Hug }, |mut v| {
                 v.text_box("t", cell, .Fill, .Hug, txt_st)
@@ -1124,12 +1193,25 @@ priv fn draw_table<Msg: Clone + Storable>(
     pal: blithub.theme.Palette,
 ) {
     if headers.len() == 0u64 { return }
-    let alt_bg = ui.Color.over_srgb(pal.surface, pal.border, 0.18)
-    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 0.0 }, |mut v| {
+    let alt_bg = ui.Color.over_srgb(pal.surface, pal.border, 0.14)
+    let table_st = v.style(ui.Style {
+        bg: .Some(pal.surface)
+        border: .Some(pal.border)
+        border_w: 1.0
+        radius: 6.0
+    })
+    let hairline_st = v.style(blithub.theme.divider_style(pal))
+    v.col(key, ui.Box { style: table_st, w: .Fill, h: .Hug, gap: 0.0 }, |mut v| {
         draw_table_row(mut v, "r_hdr", headers.clone(), blithub.theme.surface_alt(pal), true, pal)
+        if rows.len() > 0u64 {
+            v.rect("hdr_sep", ui.Box { style: hairline_st, w: .Fill, h: .Fixed { pt: 1.0 } })
+        }
         for ri in 0..rows.len() {
             let row_bg = if ri % 2u64 == 0u64 { pal.surface } else { alt_bg }
             draw_table_row(mut v, "r_${ri}", rows[ri].clone(), row_bg, false, pal)
+            if ri + 1u64 < rows.len() {
+                v.rect("row_sep_${ri}", ui.Box { style: hairline_st, w: .Fill, h: .Fixed { pt: 1.0 } })
+            }
         }
     })
 }
@@ -1284,6 +1366,22 @@ test "markdown parses GFM tables" {
     }
 }
 
+test "markdown table cells keep escaped pipes and inline-code pipes" {
+    let esc = r"\|"
+    let src = "| Expr | Note |\n| --- | --- |\n| a ${esc} b | `x | y` |\n"
+    let blocks = blithub.markdown.parse_markdown(src)
+    assert blocks.len() == 1u64
+    if blocks[0u64] is .Table { headers, rows } {
+        assert headers.len() == 2u64
+        assert rows.len() == 1u64
+        assert rows[0u64].len() == 2u64
+        assert rows[0u64][0u64] == "a | b"
+        assert rows[0u64][1u64] == "`x | y`"
+    } else {
+        assert false
+    }
+}
+
 test "markdown parses lists, ordered lists, and task checkboxes" {
     let src = "- one\n- two\n\n1. first\n2. second\n\n- [x] done\n- [ ] todo\n- [X] also done\n"
     let blocks = blithub.markdown.parse_markdown(src)
@@ -1431,6 +1529,52 @@ test "inline markdown parses bold, italic, code, links, strike, and br" {
     let spans2 = blithub.markdown.parse_inlines("__strong__ *em* <br/>tail")
     let flat2 = flatten_spans(spans2)
     assert flat2 == "strong em \ntail"
+}
+
+test "intraword underscores stay literal while standalone underscores emphasize" {
+    let snake = blithub.markdown.parse_inlines("test_app_template.py")
+    assert snake.len() == 1u64
+    assert snake[0u64].kind == .Text
+    assert snake[0u64].text == "test_app_template.py"
+
+    let snake2 = blithub.markdown.parse_inlines("foo_bar_baz")
+    assert snake2.len() == 1u64
+    assert snake2[0u64].kind == .Text
+    assert snake2[0u64].text == "foo_bar_baz"
+
+    let emph = blithub.markdown.parse_inlines("_italic_ __bold__")
+    let italic = 0u64
+    let bold = 0u64
+    for sp in emph {
+        match sp.kind {
+            .Italic => {
+                italic += 1u64
+                assert sp.text == "italic"
+            }
+            .Bold => {
+                bold += 1u64
+                assert sp.text == "bold"
+            }
+            _ => {}
+        }
+    }
+    assert italic == 1u64
+    assert bold == 1u64
+}
+
+test "markdown renders a multi-line wrapped table headless" {
+    let body = """
+| Area | Details | Status |
+| --- | --- | --- |
+| Rendering | Long wrapped cell text that should wrap across several lines inside a narrow table column without ragged cells or doubled borders in the layout | ok |
+| Parsing | Short | ok |
+"""
+    let app = MarkdownTestApp { body: body.clone(), palette_id: .ObsidianMint }
+    let w = ui.Scene.open<u64>(4096u64, 360.0, 520.0)
+    let sh = ui.FakeShell {}
+    let kind = w.step_with(app, mut sh, ui.OutlineText {}, markdown_test_draw)
+    assert !(kind is ui.engine.FrameKind.Idle)
+    assert w.node_count() > 0u64
 }
 
 test "markdown renders a realistic PR description headless without panicking" {
