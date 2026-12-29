@@ -1485,6 +1485,13 @@ priv fn draw_status_bar(
         }
         v.spacer("status_push", .Fill, .Fixed { pt: 1.0 })
 
+        match s.copy_notice {
+            .Some(notice) => {
+                pill(mut v, "status_copy_notice", "✓ ${notice}", p.ok, p)
+            }
+            .None => {}
+        }
+
         v.row("status_quota_cluster", ui.Box { w: .Hug, h: .Hug, gap: m.gap + 2.0, align: .Center }, |mut v| {
             if paused {
                 v.stack("status_quota_paused_wrap", ui.Box { w: .Hug, h: .Hug }, |mut v| {
@@ -1954,6 +1961,7 @@ priv fn draw_keybindings_modal(
                 draw_shortcut_row(mut v, "sc_tab", "Tab", "Cycle focus across docked panels", row_st, keys_st, desc_st, m)
                 draw_shortcut_row(mut v, "sc_esc", "Esc", "Close the active modal, or clear the selected item", row_st, keys_st, desc_st, m)
                 draw_shortcut_row(mut v, "sc_browser", "Cmd/Ctrl+B", "Open selected PR, issue, or project item in the browser", row_st, keys_st, desc_st, m)
+                draw_shortcut_row(mut v, "sc_copy_number", "Double-click row", "Copy issue/PR number", row_st, keys_st, desc_st, m)
 
                 v.text("keys_panels_section", "Panels & Pop-outs", section_st)
                 draw_shortcut_row(mut v, "sc_toggle_panels", "Cmd/Ctrl+1 / 2 / 3", "Toggle Issues / Pull Requests / Projects panels", row_st, keys_st, desc_st, m)

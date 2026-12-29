@@ -20,6 +20,17 @@ pub enum SortDir { Desc, Asc }
 @derive(Copy, Eq)
 pub enum ActiveModal { None, ThemePicker, PollSettings, ProjectPicker, Keybindings }
 
+@derive(Copy, Eq)
+pub enum ClickKind { Issue, Pr, Project }
+
+@derive(Copy, Eq)
+pub struct LastClick {
+    pub kind: ClickKind
+    pub number: u64
+    pub is_popout: bool
+    pub timestamp_ms: u64
+}
+
 pub enum StateAction {
     None
     RefreshDashboard
@@ -31,6 +42,7 @@ pub enum StateAction {
     OpenUrl { url: str }
     SelectWorkspaceDir { dir: str }
     BrowseDir { dir: str }
+    CopyToClipboard { text: str, label: str }
 }
 
 pub enum Msg {
@@ -94,6 +106,7 @@ pub enum Msg {
     OpenExternalUrl { url: str }
     PollTick(u64)
     ToggleProjectStage(str)
+    ClearCopyNotice { gen: u64 }
 }
 
 pub struct State {
@@ -158,6 +171,10 @@ pub struct State {
     pub active_modal: ActiveModal = .None
     pub window_focused: bool = true
     pub config_path: str = ""
+    pub now_ms: u64 = 0
+    pub last_click: Option<LastClick> = .None
+    pub copy_notice: Option<str> = .None
+    pub copy_notice_gen: u64 = 0
 }
 
 pub fn clamp_split(x: f32) -> f32 {
@@ -319,6 +336,10 @@ pub fn init_state(cfg: blithub.model.AppConfig, cli: blithub.config.CliArgs, con
         active_modal
         window_focused: true
         config_path: config_path.clone()
+        now_ms: 0u64
+        last_click: .None
+        copy_notice: .None
+        copy_notice_gen: 0u64
     }
 }
 
@@ -537,6 +558,43 @@ priv fn selected_url_in_state(s: State) -> str {
         }
         .None => "",
     }
+}
+
+priv fn register_click(mut s: State, kind: ClickKind, number: u64, is_popout: bool) -> bool {
+    let now = s.now_ms
+    let prev = s.last_click
+    let is_double = match prev {
+        .Some(p) => {
+            p.kind == kind
+                && p.number == number
+                && p.is_popout == is_popout
+                && now >= p.timestamp_ms
+                && now - p.timestamp_ms <= 400u64
+        }
+        .None => false,
+    }
+    if is_double {
+        s.last_click = .None
+        true
+    } else {
+        s.last_click = .Some(LastClick {
+            kind
+            number
+            is_popout
+            timestamp_ms: now
+        })
+        false
+    }
+}
+
+priv fn copy_number_action(mut s: State, mut cmds: ui.Cmds<Msg>, number: u64) -> StateAction {
+    let text = "${number}"
+    let label = "Copied #${number}"
+    s.copy_notice = .Some(label.clone())
+    s.copy_notice_gen += 1u64
+    let gen = s.copy_notice_gen
+    cmds.after(std.time.millis(2000), .ClearCopyNotice { gen })
+    StateAction.CopyToClipboard { text, label }
 }
 
 pub fn apply_msg(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> StateAction {
@@ -842,18 +900,26 @@ pub fn apply_msg(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> StateAc
             StateAction.None
         }
         .SelectPr { number } => {
-            s.selected = .Pr { number }
-            s.pr_detail = .None
-            s.pr_detail_loading = true
-            s.loading_detail = true
-            StateAction.LoadPrDetail { number }
+            if register_click(mut s, .Pr, number, false) {
+                copy_number_action(mut s, mut cmds, number)
+            } else {
+                s.selected = .Pr { number }
+                s.pr_detail = .None
+                s.pr_detail_loading = true
+                s.loading_detail = true
+                StateAction.LoadPrDetail { number }
+            }
         }
         .SelectIssue { number } => {
-            s.selected = .Issue { number }
-            s.issue_detail = .None
-            s.issue_detail_loading = true
-            s.loading_detail = true
-            StateAction.LoadIssueDetail { number }
+            if register_click(mut s, .Issue, number, false) {
+                copy_number_action(mut s, mut cmds, number)
+            } else {
+                s.selected = .Issue { number }
+                s.issue_detail = .None
+                s.issue_detail_loading = true
+                s.loading_detail = true
+                StateAction.LoadIssueDetail { number }
+            }
         }
         .SelectProject { number } => {
             s.selected_project_number = number
@@ -863,30 +929,58 @@ pub fn apply_msg(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> StateAc
             StateAction.LoadProjectItems { project_number: number }
         }
         .SelectProjectItem { index } => {
-            s.selected = .ProjectItem { index }
-            s.pr_detail_loading = false
-            s.issue_detail_loading = false
-            s.loading_detail = false
-            StateAction.None
+            let copied = if index < s.project_items.len() && s.project_items[index].number > 0u64 {
+                register_click(mut s, .Project, s.project_items[index].number, false)
+            } else {
+                false
+            }
+            if copied {
+                let number = s.project_items[index].number
+                copy_number_action(mut s, mut cmds, number)
+            } else {
+                s.selected = .ProjectItem { index }
+                s.pr_detail_loading = false
+                s.issue_detail_loading = false
+                s.loading_detail = false
+                StateAction.None
+            }
         }
         .SelectPopoutPr { number } => {
-            s.popout_pr_number = number
-            s.popout_pr_detail = .None
-            s.popout_pr_detail_loading = true
-            s.popout_pr_detail_open = true
-            StateAction.LoadPrDetail { number }
+            if register_click(mut s, .Pr, number, true) {
+                copy_number_action(mut s, mut cmds, number)
+            } else {
+                s.popout_pr_number = number
+                s.popout_pr_detail = .None
+                s.popout_pr_detail_loading = true
+                s.popout_pr_detail_open = true
+                StateAction.LoadPrDetail { number }
+            }
         }
         .SelectPopoutIssue { number } => {
-            s.popout_issue_number = number
-            s.popout_issue_detail = .None
-            s.popout_issue_detail_loading = true
-            s.popout_issue_detail_open = true
-            StateAction.LoadIssueDetail { number }
+            if register_click(mut s, .Issue, number, true) {
+                copy_number_action(mut s, mut cmds, number)
+            } else {
+                s.popout_issue_number = number
+                s.popout_issue_detail = .None
+                s.popout_issue_detail_loading = true
+                s.popout_issue_detail_open = true
+                StateAction.LoadIssueDetail { number }
+            }
         }
         .SelectPopoutProjectItem { index } => {
-            s.popout_project_item = .Some(index)
-            s.popout_project_detail_open = true
-            StateAction.None
+            let copied = if index < s.project_items.len() && s.project_items[index].number > 0u64 {
+                register_click(mut s, .Project, s.project_items[index].number, true)
+            } else {
+                false
+            }
+            if copied {
+                let number = s.project_items[index].number
+                copy_number_action(mut s, mut cmds, number)
+            } else {
+                s.popout_project_item = .Some(index)
+                s.popout_project_detail_open = true
+                StateAction.None
+            }
         }
         .ClosePopoutPrDetail => {
             s.popout_pr_number = 0u64
@@ -1009,6 +1103,12 @@ pub fn apply_msg(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> StateAc
             } else {
                 StateAction.OpenUrl { url: trimmed }
             }
+        }
+        .ClearCopyNotice { gen } => {
+            if s.copy_notice_gen == gen {
+                s.copy_notice = .None
+            }
+            StateAction.None
         }
     }
 }

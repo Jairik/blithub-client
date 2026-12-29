@@ -362,6 +362,7 @@ priv fn run_app(move initial_state: blithub.state.State, cli_dir_raw: str, cli_r
         let result = 0u8
         let running = true
         let opened = false
+        let pending_clipboard: Option<str> = .None
         while running {
             let keep_going = r.next(
                 mut state,
@@ -387,6 +388,7 @@ priv fn run_app(move initial_state: blithub.state.State, cli_dir_raw: str, cli_r
                             }
                         }
                         other => {
+                            s.now_ms = std.perf.now_ns() / 1_000_000u64
                             let action = blithub.state.apply_msg(mut s, move other, mut cmds)
                             match move action {
                                 .None => {}
@@ -443,6 +445,10 @@ priv fn run_app(move initial_state: blithub.state.State, cli_dir_raw: str, cli_r
                                 .OpenUrl { url } => {
                                     let _ = blithub.config.open_url_in_browser(url)
                                 }
+                                .CopyToClipboard { text, label } => {
+                                    let _ = label
+                                    pending_clipboard = .Some(text)
+                                }
                                 .SelectWorkspaceDir { dir } => {
                                     let expanded = blithub.config.expand_home(dir)
                                     if !blithub.config.dir_exists(expanded) {
@@ -489,6 +495,20 @@ priv fn run_app(move initial_state: blithub.state.State, cli_dir_raw: str, cli_r
                     }
                 },
             )
+            match pending_clipboard.clone() {
+                .Some(text) => {
+                    let written = false
+                    let handle = r.window_handle(.Main)
+                    if handle != 0u64 {
+                        written = ui.engine.host_clipboard_write(handle, text.clone())
+                    }
+                    if !written {
+                        let _ = blithub.config.write_clipboard(text)
+                    }
+                    pending_clipboard = .None
+                }
+                .None => {}
+            }
             if !keep_going {
                 running = false
                 break

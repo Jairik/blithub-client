@@ -181,6 +181,11 @@ priv fn dispatch(mut s: blithub.state.State, move msg: blithub.state.Msg) -> bli
     blithub.state.apply_msg(mut s, move msg, mut cmds)
 }
 
+priv fn dispatch_at(mut s: blithub.state.State, move msg: blithub.state.Msg, now_ms: u64) -> blithub.state.StateAction {
+    s.now_ms = now_ms
+    dispatch(mut s, move msg)
+}
+
 priv fn test_update(mut s: blithub.state.State, move msg: blithub.state.Msg, mut cmds: ui.Cmds<blithub.state.Msg>) {
     let _ = blithub.state.apply_msg(mut s, move msg, mut cmds)
 }
@@ -2150,4 +2155,151 @@ test "urgent-only subtle row tint helpers and headless rendering" {
     popped.popped_prs = true
     assert headless_window_nodes(.Issues, popped, 1400.0, 900.0) > 0u64
     assert headless_window_nodes(.Prs, popped, 1400.0, 900.0) > 0u64
+}
+
+test "double-click row copy detects timing and resets after copy" {
+    // Single click selects without copying.
+    let s = sample_state()
+    let a1 = dispatch_at(mut s, .SelectIssue { number: 12u64 }, 1000u64)
+    assert a1 is .LoadIssueDetail { number: 12u64 }
+    assert s.copy_notice is .None
+    match s.selected {
+        .Issue { number } => assert number == 12u64,
+        _ => assert false,
+    }
+
+    // Second click within 400ms on the same docked issue copies the plain number.
+    let cmds = ui.Cmds.new<blithub.state.Msg>()
+    s.now_ms = 1200u64
+    let _ = blithub.state.apply_msg(mut s, .SelectIssue { number: 12u64 }, mut cmds)
+    assert !cmds.is_empty()
+    assert s.copy_notice is .Some("Copied #12")
+    assert s.copy_notice_gen == 1u64
+    assert s.last_click is .None
+
+    // Rapid 3rd click does not re-trigger immediately.
+    let a3 = dispatch_at(mut s, .SelectIssue { number: 12u64 }, 1250u64)
+    assert a3 is .LoadIssueDetail { number: 12u64 }
+    assert s.copy_notice_gen == 1u64
+
+    // Docked PR double-click.
+    let sp = sample_state()
+    let _ = dispatch_at(mut sp, .SelectPr { number: 7u64 }, 1000u64)
+    let ap = dispatch_at(mut sp, .SelectPr { number: 7u64 }, 1300u64)
+    match ap {
+        .CopyToClipboard { text, label } => {
+            assert text == "7"
+            assert label == "Copied #7"
+        }
+        _ => assert false,
+    }
+    assert sp.copy_notice is .Some("Copied #7")
+
+    // Pop-out issue double-click.
+    let spi = sample_state()
+    let _ = dispatch_at(mut spi, .SelectPopoutIssue { number: 13u64 }, 1000u64)
+    let api = dispatch_at(mut spi, .SelectPopoutIssue { number: 13u64 }, 1399u64)
+    match api {
+        .CopyToClipboard { text, label } => {
+            assert text == "13"
+            assert label == "Copied #13"
+        }
+        _ => assert false,
+    }
+    assert spi.popout_issue_number == 13u64
+    assert spi.copy_notice is .Some("Copied #13")
+
+    // Pop-out PR double-click.
+    let spp = sample_state()
+    let _ = dispatch_at(mut spp, .SelectPopoutPr { number: 8u64 }, 1000u64)
+    let app = dispatch_at(mut spp, .SelectPopoutPr { number: 8u64 }, 1200u64)
+    match app {
+        .CopyToClipboard { text, label } => {
+            assert text == "8"
+            assert label == "Copied #8"
+        }
+        _ => assert false,
+    }
+    assert spp.popout_pr_number == 8u64
+    assert spp.copy_notice is .Some("Copied #8")
+
+    // Project item card double-click copies its number.
+    let sj = sample_state()
+    let _ = dispatch_at(mut sj, .SelectProjectItem { index: 0u64 }, 1000u64)
+    let aj = dispatch_at(mut sj, .SelectProjectItem { index: 0u64 }, 1100u64)
+    match aj {
+        .CopyToClipboard { text, label } => {
+            assert text == "12"
+            assert label == "Copied #12"
+        }
+        _ => assert false,
+    }
+}
+
+test "double-click copy ignores slow, different, and cross-surface clicks" {
+    // > 400ms apart does not copy.
+    let slow = sample_state()
+    let _ = dispatch_at(mut slow, .SelectIssue { number: 12u64 }, 1000u64)
+    let a_slow = dispatch_at(mut slow, .SelectIssue { number: 12u64 }, 1401u64)
+    assert a_slow is .LoadIssueDetail { number: 12u64 }
+    assert slow.copy_notice is .None
+
+    // Exactly 400ms apart copies.
+    let edge = sample_state()
+    let _ = dispatch_at(mut edge, .SelectIssue { number: 12u64 }, 1000u64)
+    let a_edge = dispatch_at(mut edge, .SelectIssue { number: 12u64 }, 1400u64)
+    assert a_edge is .CopyToClipboard { text: "12", label: "Copied #12" }
+
+    // Different rows do not copy.
+    let diff = sample_state()
+    let _ = dispatch_at(mut diff, .SelectIssue { number: 12u64 }, 1000u64)
+    let a_diff = dispatch_at(mut diff, .SelectIssue { number: 13u64 }, 1100u64)
+    assert a_diff is .LoadIssueDetail { number: 13u64 }
+    assert diff.copy_notice is .None
+
+    // Same number on different surfaces/kinds does not copy.
+    let surfaces = sample_state()
+    let _ = dispatch_at(mut surfaces, .SelectIssue { number: 12u64 }, 1000u64)
+    let a_cross = dispatch_at(mut surfaces, .SelectPopoutIssue { number: 12u64 }, 1100u64)
+    assert a_cross is .LoadIssueDetail { number: 12u64 }
+    assert surfaces.copy_notice is .None
+
+    let kinds = sample_state()
+    let _ = dispatch_at(mut kinds, .SelectIssue { number: 7u64 }, 1000u64)
+    let a_kind = dispatch_at(mut kinds, .SelectPr { number: 7u64 }, 1100u64)
+    assert a_kind is .LoadPrDetail { number: 7u64 }
+    assert kinds.copy_notice is .None
+}
+
+test "ClearCopyNotice only clears the matching generation" {
+    let s = sample_state()
+    let _ = dispatch_at(mut s, .SelectIssue { number: 12u64 }, 1000u64)
+    let _ = dispatch_at(mut s, .SelectIssue { number: 12u64 }, 1100u64)
+    assert s.copy_notice is .Some("Copied #12")
+    assert s.copy_notice_gen == 1u64
+
+    // A newer notice bumps the generation.
+    let _ = dispatch_at(mut s, .SelectIssue { number: 12u64 }, 2000u64)
+    let _ = dispatch_at(mut s, .SelectIssue { number: 12u64 }, 2100u64)
+    assert s.copy_notice_gen == 2u64
+    assert s.copy_notice is .Some("Copied #12")
+
+    // Stale generation does not clear the newer notice.
+    let _ = dispatch_at(mut s, .ClearCopyNotice { gen: 1u64 }, 2400u64)
+    assert s.copy_notice is .Some("Copied #12")
+
+    // Matching generation clears it.
+    let _ = dispatch_at(mut s, .ClearCopyNotice { gen: 2u64 }, 2600u64)
+    assert s.copy_notice is .None
+}
+
+test "copy notice renders cleanly in status bar and keybindings help" {
+    let s = sample_state()
+    s.copy_notice = .Some("Copied #468")
+    assert headless_main_nodes(s) > 0u64
+    assert headless_window_nodes(.Issues, s, 1120.0, 760.0) > 0u64
+
+    let help = sample_state()
+    help.active_modal = .Keybindings
+    assert headless_main_nodes(help) > 0u64
 }
