@@ -73,6 +73,7 @@ pub enum Msg {
     CycleTheme
     ToggleDensity
     SetPollPreset { preset: blithub.model.PollPreset }
+    TogglePollEnabled
     TogglePauseUnfocused
     ToggleAdaptiveBackoff
     OpenExternalUrl { url: str }
@@ -498,6 +499,9 @@ pub fn apply_msg(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> StateAc
         .Noop => StateAction.None
         .DrainEvents => StateAction.None
         .Tick => {
+            if !s.poll_cfg.enabled {
+                return StateAction.None
+            }
             let eff = blithub.model.effective_poll_secs(s.poll_cfg, s.rate_limit)
             if eff == 0u64 {
                 s.seconds_until_poll = 0u64
@@ -516,6 +520,9 @@ pub fn apply_msg(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> StateAc
             }
         }
         .PollTick(dt_ms) => {
+            if !s.poll_cfg.enabled {
+                return StateAction.None
+            }
             let eff = blithub.model.effective_poll_secs(s.poll_cfg, s.rate_limit)
             if eff == 0u64 {
                 s.poll_elapsed_ms = 0u64
@@ -856,6 +863,19 @@ pub fn apply_msg(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> StateAc
             s.poll_custom_input.set("${s.poll_cfg.interval_secs}")
             s.seconds_until_poll = blithub.model.effective_poll_secs(s.poll_cfg, s.rate_limit)
             s.poll_elapsed_ms = 0u64
+            StateAction.SyncPollConfig
+        }
+        .TogglePollEnabled => {
+            if s.poll_cfg.enabled {
+                s.poll_cfg.enabled = false
+                s.seconds_until_poll = 0u64
+            } else {
+                s.poll_cfg.enabled = true
+                if s.poll_cfg.interval_secs == 0u64 {
+                    s.poll_cfg.interval_secs = 30u64
+                }
+                s.seconds_until_poll = blithub.model.effective_poll_secs(s.poll_cfg, s.rate_limit)
+            }
             StateAction.SyncPollConfig
         }
         .TogglePauseUnfocused => {

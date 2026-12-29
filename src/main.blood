@@ -439,6 +439,7 @@ priv fn run_app(move initial_state: blithub.state.State, cli_dir_raw: str, cli_r
                                 .SyncPollConfig => {
                                     let cfg = copy_poll_cfg(s.poll_cfg)
                                     let _ = std.sync.Channel.try_send(cmd_ch, blithub.poller.WorkerCmd.UpdatePollConfig { cfg })
+                                    save_state_config(mut s)
                                 }
                                 .SaveConfig => {
                                     save_state_config(mut s)

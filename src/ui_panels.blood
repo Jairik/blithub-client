@@ -89,6 +89,38 @@ priv fn small_button_style(p: blithub.theme.Palette, m: blithub.theme.DensityMet
     }
 }
 
+priv fn paused_button_style(p: blithub.theme.Palette, m: blithub.theme.DensityMetrics) -> ui.Style {
+    ui.Style {
+        bg: .Some(ui.Color.over_srgb(p.surface_raised, p.warn, 0.22))
+        hover_bg: .Some(ui.Color.over_srgb(p.surface_raised, p.warn, 0.34))
+        pressed_bg: .Some(ui.Color.over_srgb(p.surface_raised, p.warn, 0.44))
+        border: .Some(p.warn)
+        border_w: 1.0
+        radius: 5.0
+        pad: ui.Insets.xy(8.0, 3.0)
+        color: .Some(p.warn)
+        hover_color: .Some(p.warn)
+        pressed_color: .Some(p.warn)
+        font: ui.Font.sized(m.font_meta + 0.5, ui.FACE_SEMIBOLD)
+    }
+}
+
+priv fn compact_button_style(p: blithub.theme.Palette, m: blithub.theme.DensityMetrics) -> ui.Style {
+    ui.Style {
+        bg: .Some(p.surface_raised)
+        hover_bg: .Some(p.row_hover)
+        pressed_bg: .Some(p.row_selected)
+        border: .Some(p.border)
+        hover_border: .Some(p.border_focus)
+        border_w: 1.0
+        radius: 5.0
+        pad: ui.Insets.xy(8.0, 3.0)
+        color: .Some(p.text)
+        hover_color: .Some(p.text)
+        font: ui.Font.sized(m.font_meta + 0.5, ui.FACE_MEDIUM)
+    }
+}
+
 priv fn text_style(p: blithub.theme.Palette, size: f32, face: u8, color: ui.Color) -> ui.Style {
     ui.Style {
         color: .Some(color)
@@ -226,12 +258,26 @@ priv fn draw_refresh_button(
     let track_st = ui.canvas.StrokeStyle { width: 2.0, ink: p.border, caps: ui.CAP_ROUND }
     let fill_st = ui.canvas.StrokeStyle { width: 2.2, ink: p.accent, caps: ui.CAP_ROUND }
     let idle_st = ui.canvas.StrokeStyle { width: 2.2, ink: p.text_muted, caps: ui.CAP_ROUND }
+    let paused_track_st = ui.canvas.StrokeStyle {
+        width: 2.0
+        ink: ui.Color.with_alpha(p.warn, 0.78)
+        caps: ui.CAP_ROUND
+        dash_period: 4.0
+        dash_duty: 0.55
+    }
+    let paused_bar_st = ui.canvas.StrokeStyle { width: 2.4, ink: p.warn, caps: ui.CAP_ROUND }
     let center = ui.canvas.Pt.new(10.0, 10.0)
     let radius = 7.0
 
     v.row("refresh", ui.Box { style: btn_st, w: .Hug, h: .Fixed { pt: CONTROL_H }, gap: 6.0, align: .Center }, |mut v| {
         v.on_click(.RefreshNow)
-        if s.loading_dashboard {
+        if !s.poll_cfg.enabled && !s.loading_dashboard {
+            v.canvas_static("refresh_ring", ui.Size { w: 20.0, h: 20.0 }, |mut c| {
+                ui.canvas.Ctx.ring(mut c, center, radius, 0.0, 6.283185, 1.0, paused_track_st)
+                ui.canvas.Ctx.line(mut c, ui.canvas.Pt.new(8.2, 6.6), ui.canvas.Pt.new(8.2, 13.4), paused_bar_st)
+                ui.canvas.Ctx.line(mut c, ui.canvas.Pt.new(11.8, 6.6), ui.canvas.Pt.new(11.8, 13.4), paused_bar_st)
+            })
+        } else if s.loading_dashboard {
             v.canvas("refresh_ring", ui.Size { w: 20.0, h: 20.0 }, |mut c, t| {
                 ui.canvas.Ctx.ring(mut c, center, radius, 0.0, 6.283185, 1.0, track_st)
                 let phase = t.cycle_ms(900u64)
@@ -1225,6 +1271,22 @@ priv fn draw_status_bar(
         .None => p.text_muted,
     }
     let eta_st = v.style(text_style(p, m.font_meta, ui.FACE_MEDIUM, eta_tone))
+    let paused = !s.poll_cfg.enabled
+    let paused_dim_st = v.style(ui.Style { opacity: 0.42 })
+    let paused_scrim_st = v.style(ui.Style {
+        overlay: true
+        blocks_input: false
+        bg: .Some(ui.Color.with_alpha(p.warn, 0.14))
+        border: .Some(ui.Color.with_alpha(p.warn, 0.55))
+        border_w: 1.0
+        radius: 4.0
+    })
+    let paused_label_st = v.style(text_style(p, m.font_meta, ui.FACE_SEMIBOLD, p.warn))
+    let pause_btn_st = if paused {
+        v.style(paused_button_style(p, m))
+    } else {
+        v.style(compact_button_style(p, m))
+    }
 
     v.row("status_bar", ui.Box { style: bar_st, w: .Fill, h: .Hug, gap: m.gap + 2.0, align: .Center }, |mut v| {
         let repo_text = match s.repo {
@@ -1238,15 +1300,36 @@ priv fn draw_status_bar(
         }
         v.spacer("status_push", .Fill, .Fixed { pt: 1.0 })
 
-        v.row("status_quota_group", ui.Box { w: .Hug, h: .Hug, gap: m.gap + 2.0, align: .Center }, |mut v| {
-            v.stack("status_quota_bar", ui.Box { w: .Fixed { pt: track_w }, h: .Fixed { pt: 6.0 } }, |mut v| {
-                v.rect("bg", ui.Box { style: track_st, w: .Fill, h: .Fill })
-                v.row("fill_row", ui.Box { w: .Fill, h: .Fill, align: .Center }, |mut v| {
-                    v.rect("fill", ui.Box { style: fill_st, w: .Fixed { pt: fill_w }, h: .Fixed { pt: 4.0 } })
+        v.row("status_quota_cluster", ui.Box { w: .Hug, h: .Hug, gap: m.gap + 2.0, align: .Center }, |mut v| {
+            if paused {
+                v.stack("status_quota_paused_wrap", ui.Box { w: .Hug, h: .Hug }, |mut v| {
+                    v.row("status_quota_group", ui.Box { style: paused_dim_st, w: .Hug, h: .Hug, gap: m.gap + 2.0, align: .Center }, |mut v| {
+                        v.stack("status_quota_bar", ui.Box { w: .Fixed { pt: track_w }, h: .Fixed { pt: 6.0 } }, |mut v| {
+                            v.rect("bg", ui.Box { style: track_st, w: .Fill, h: .Fill })
+                            v.row("fill_row", ui.Box { w: .Fill, h: .Fill, align: .Center }, |mut v| {
+                                v.rect("fill", ui.Box { style: fill_st, w: .Fixed { pt: fill_w }, h: .Fixed { pt: 4.0 } })
+                            })
+                        })
+                        v.text("status_quota", "${s.rate_limit.remaining}/${s.rate_limit.limit}", quota_txt_st)
+                        v.text("status_eta", eta_text, eta_st)
+                    })
+                    v.row("status_quota_paused_overlay", ui.Box { style: paused_scrim_st, w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| {
+                        v.text("status_quota_paused_label", "⏸ PAUSED", paused_label_st)
+                    })
                 })
-            })
-            v.text("status_quota", "${s.rate_limit.remaining}/${s.rate_limit.limit}", quota_txt_st)
-            v.text("status_eta", eta_text, eta_st)
+            } else {
+                v.row("status_quota_group", ui.Box { w: .Hug, h: .Hug, gap: m.gap + 2.0, align: .Center }, |mut v| {
+                    v.stack("status_quota_bar", ui.Box { w: .Fixed { pt: track_w }, h: .Fixed { pt: 6.0 } }, |mut v| {
+                        v.rect("bg", ui.Box { style: track_st, w: .Fill, h: .Fill })
+                        v.row("fill_row", ui.Box { w: .Fill, h: .Fill, align: .Center }, |mut v| {
+                            v.rect("fill", ui.Box { style: fill_st, w: .Fixed { pt: fill_w }, h: .Fixed { pt: 4.0 } })
+                        })
+                    })
+                    v.text("status_quota", "${s.rate_limit.remaining}/${s.rate_limit.limit}", quota_txt_st)
+                    v.text("status_eta", eta_text, eta_st)
+                })
+            }
+            v.button_styled("status_poll_toggle", if paused { "▶ Resume" } else { "⏸ Pause" }, pause_btn_st, .TogglePollEnabled)
         })
 
         let backoff = blithub.model.compute_backoff(s.rate_limit, s.poll_cfg.adaptive_backoff)
@@ -1491,7 +1574,23 @@ priv fn draw_poll_modal(
                 .Paused => "paused",
             }
             let eff_text = if eff > 0u64 { "${eff}s" } else { "paused/manual" }
+            let paused_banner_st = v.style(ui.Style {
+                bg: .Some(ui.Color.with_alpha(p.warn, 0.12))
+                border: .Some(ui.Color.with_alpha(p.warn, 0.45))
+                border_w: 1.0
+                radius: 6.0
+                pad: ui.Insets.xy(10.0, 6.0)
+            })
+            let paused_badge_st = v.style(text_style(p, m.font_body, ui.FACE_SEMIBOLD, p.warn))
+            let resume_btn = v.style(paused_button_style(p, m))
             v.col("poll_quota_box", ui.Box { style: quota_box_st, w: .Fill, h: .Hug, gap: m.gap }, |mut v| {
+                if !s.poll_cfg.enabled {
+                    v.row("quota_paused_banner", ui.Box { style: paused_banner_st, w: .Fill, h: .Hug, gap: m.gap, align: .Center }, |mut v| {
+                        v.text("quota_paused_badge", "⏸ Auto-refresh paused", paused_badge_st)
+                        v.spacer("quota_paused_grow", .Fill, .Fixed { pt: 1.0 })
+                        v.button_styled("quota_resume_button", "Resume", resume_btn, .TogglePollEnabled)
+                    })
+                }
                 v.text_box("quota_runway_summary", summary_text, .Fill, .Hug, summary_st)
                 v.text("quota_remaining", "Remaining: ${s.rate_limit.remaining} / ${s.rate_limit.limit} · ${pct}%", body_st)
                 v.stack("quota_bar", ui.Box { w: .Fill, h: .Fixed { pt: 8.0 } }, |mut v| {
@@ -1682,6 +1781,7 @@ priv fn draw_keybindings_modal(
                 draw_shortcut_row(mut v, "sc_cycle_theme", "Cmd/Ctrl+T", "Cycle to the next theme", row_st, keys_st, desc_st, m)
                 draw_shortcut_row(mut v, "sc_theme_picker", "Cmd/Ctrl+Shift+T", "Open the 24-theme picker", row_st, keys_st, desc_st, m)
                 draw_shortcut_row(mut v, "sc_poll", "Cmd/Ctrl+P", "Open poll settings", row_st, keys_st, desc_st, m)
+                draw_shortcut_row(mut v, "sc_pause_poll", "Cmd/Ctrl+Shift+P", "Pause or resume auto-refresh polling", row_st, keys_st, desc_st, m)
                 draw_shortcut_row(mut v, "sc_density", "Cmd/Ctrl+D", "Toggle Compact / Comfortable density", row_st, keys_st, desc_st, m)
                 draw_shortcut_row(mut v, "sc_help", "Cmd/Ctrl+/", "Show this keyboard shortcuts sheet", row_st, keys_st, desc_st, m)
                 v.text("keys_hint", "On Linux, Cmd maps to Ctrl. Click a panel header to focus it.", hint_st)
@@ -1744,6 +1844,8 @@ priv fn draw_main(s: blithub.state.State, mut v: ui.View<blithub.state.Msg>) {
         v.key(ui.KeyIn.Char { ch: 116u32 }, ui.Mods { cmd: true, shift: true }, .OpenModal { modal: .ThemePicker })
         v.key(ui.KeyIn.Char { ch: 84u32 }, ui.Mods { cmd: true, shift: true }, .OpenModal { modal: .ThemePicker })
         v.key(ui.KeyIn.Char { ch: 112u32 }, ui.Mods { cmd: true }, .OpenModal { modal: .PollSettings })
+        v.key(ui.KeyIn.Char { ch: 80u32 }, ui.Mods { cmd: true, shift: true }, .TogglePollEnabled)
+        v.key(ui.KeyIn.Char { ch: 112u32 }, ui.Mods { cmd: true, shift: true }, .TogglePollEnabled)
         v.key(ui.KeyIn.Char { ch: 100u32 }, ui.Mods { cmd: true }, .ToggleDensity)
         v.key(ui.KeyIn.Char { ch: 98u32 }, ui.Mods { cmd: true }, .OpenSelectedInBrowser)
         v.key(ui.KeyIn.Char { ch: 47u32 }, ui.Mods { cmd: true }, .OpenModal { modal: .Keybindings })

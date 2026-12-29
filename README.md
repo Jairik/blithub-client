@@ -17,6 +17,7 @@ A native GitHub browser/desktop client written in 100% [Blood](https://github.co
 - **24 themes** in a scrollable 2-column picker (Obsidian Mint, Midnight Tokyo, Nord Frost, Gruvbox Warm, GitHub Light, Solarized Light, Catppuccin Mocha, Dracula, Rose Pine, One Dark Pro, Kanagawa Wave, Catppuccin Latte, Linear, Whirl, Forest, Ghostty Dark, Everforest Dark, Ayu Mirage, Monokai Pro, Vesper, Synthwave 84, Poimandres, Solarized Dark, Cyberpunk Noir) with color swatches, active checkmark, and a **Compact / Comfortable density** toggle.
 - **Project Picker** with recent projects, directory browsing, `[git]` repo badges, and a remembered last-used workspace directory (`--dir` overrides it on launch).
 - Configurable polling presets (Off, 15s, 30s, 60s, 2m, 5m, custom) with focus-aware pausing and **adaptive GraphQL rate-limit backoff** (2x under 20% remaining, 4x under 10%, paused under 5%), plus a live quota HUD.
+- **Pause / Resume auto-refresh** button next to the status-bar quota readout, with a paused overlay scrim (`⏸ PAUSED`), paused refresh ring (`||`), and one-click Resume in Poll Settings.
 - Background `gh` worker with non-blocking dashboard, PR/issue detail, and project item fetches.
 - Headless UI tests and a `--smoke-fetch` CLI mode for verifying the real `gh` GraphQL backend without a display.
 
@@ -63,6 +64,7 @@ On macOS use `Cmd`; on Linux `Cmd` maps to `Ctrl`. Press `Cmd/Ctrl+/` (or the to
 | `Cmd/Ctrl+T` | Cycle to the next theme |
 | `Cmd/Ctrl+Shift+T` | Open the theme picker (all 24 themes) |
 | `Cmd/Ctrl+P` | Open poll settings |
+| `Cmd/Ctrl+Shift+P` | Pause or resume auto-refresh polling |
 | `Cmd/Ctrl+D` | Toggle Compact / Comfortable density |
 | `Cmd/Ctrl+B` | Open selected PR, issue, or project item in the browser |
 | `Cmd/Ctrl+/` | Open the keyboard shortcuts help modal |

@@ -1348,6 +1348,65 @@ test "PollTick accumulates ring progress and resets on refresh or dashboard appl
     assert s.poll_elapsed_ms == 0u64
 }
 
+test "TogglePollEnabled pauses PollTick, freezes elapsed, keeps manual refresh, and resumes" {
+    let s = sample_state()
+    let t0 = dispatch(mut s, .PollTick(750u64))
+    assert t0 is .None
+    assert s.poll_elapsed_ms == 750u64
+    assert s.poll_cfg.enabled
+
+    let a_pause = dispatch(mut s, .TogglePollEnabled)
+    assert a_pause is .SyncPollConfig
+    assert !s.poll_cfg.enabled
+    assert s.seconds_until_poll == 0u64
+    assert s.poll_elapsed_ms == 750u64
+
+    // Paused: PollTick and the 1s Tick do not advance progress or trigger a refresh.
+    s.seconds_until_poll = 1u64
+    let _ = dispatch(mut s, .PollTick(1000u64))
+    assert s.poll_elapsed_ms == 750u64
+    let paused_tick = dispatch(mut s, .Tick)
+    assert paused_tick is .None
+    assert !s.loading_dashboard
+    assert s.seconds_until_poll == 1u64
+
+    // Manual refresh still works while paused.
+    let a_ref = dispatch(mut s, .RefreshNow)
+    assert a_ref is .RefreshDashboard
+    assert s.loading_dashboard
+    assert s.poll_elapsed_ms == 0u64
+    s.loading_dashboard = false
+    let _ = dispatch(mut s, .PollTick(500u64))
+    assert s.poll_elapsed_ms == 0u64
+
+    let a_resume = dispatch(mut s, .TogglePollEnabled)
+    assert a_resume is .SyncPollConfig
+    assert s.poll_cfg.enabled
+    assert s.seconds_until_poll == 30u64
+    let _ = dispatch(mut s, .PollTick(250u64))
+    assert s.poll_elapsed_ms == 250u64
+}
+
+test "paused status bar overlay, refresh ring, Resume button, and modal banner render headless" {
+    let active = sample_state()
+    let active_nodes = headless_main_nodes(active)
+
+    let paused = sample_state()
+    paused.poll_cfg.enabled = false
+    let paused_nodes = headless_main_nodes(paused)
+    assert paused_nodes > active_nodes
+
+    let active_modal = sample_state()
+    active_modal.active_modal = .PollSettings
+    let active_modal_nodes = headless_main_nodes(active_modal)
+
+    let paused_modal = sample_state()
+    paused_modal.active_modal = .PollSettings
+    paused_modal.poll_cfg.enabled = false
+    let paused_modal_nodes = headless_main_nodes(paused_modal)
+    assert paused_modal_nodes > active_modal_nodes
+}
+
 test "UI overhaul rows, responsive toolbar, refresh ring, quota runway, and 24-theme picker render headless" {
     assert blithub.ui_panels.truncate_str("short", 10u64) == "short"
     assert blithub.ui_panels.truncate_str("abcdef", 4u64) == "abc…"
