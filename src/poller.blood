@@ -13,6 +13,7 @@ pub enum WorkerCmd {
     UpdatePollConfig { cfg: blithub.model.PollConfig }
     SetFocused { focused: bool }
     DetectDefaults
+    SelectWorkspaceDir { dir: str }
     Stop
 }
 
@@ -25,6 +26,7 @@ pub enum WorkerEvent {
     IssueDetailLoaded { detail: blithub.model.IssueDetail, rate_limit: Option<blithub.model.RateLimitInfo> }
     ProjectItemsLoaded { project_number: u64, items: Vec<blithub.model.ProjectItem>, rate_limit: Option<blithub.model.RateLimitInfo> }
     FetchFailed { message: str, rate_limited: bool }
+    WorkspaceRepoDetected { dir: str, repo: Option<blithub.model.RepoRef>, error: str }
 }
 
 priv fn emit(ev_ch: std.sync.Channel<WorkerEvent>, move ev: WorkerEvent) {
@@ -215,6 +217,30 @@ pub fn run_worker(cmd_ch: std.sync.Channel<WorkerCmd>, ev_ch: std.sync.Channel<W
                             selected_project_number = 0u64
                             emit(ev_ch, .RepoDetected { repo })
                             next_poll_ns = 0u64
+                        }
+                    }
+                    .SelectWorkspaceDir { dir } => {
+                        let detected = blithub.gh.detect_repo_in_dir(dir)
+                        let found = detected is .Some(_)
+                        let error = if found { "" } else { "No GitHub repository detected in this directory" }
+                        emit(ev_ch, .WorkspaceRepoDetected {
+                            dir
+                            repo: detected.clone()
+                            error
+                        })
+                        if detected is .Some(repo) {
+                            active_repo = .Some(repo.clone())
+                            selected_project_number = 0u64
+                            match run_fetch_dashboard(repo, pr_state, issue_state, selected_project_number, ev_ch) {
+                                .Some(rl) => {
+                                    last_rate_limit = rl
+                                    next_poll_ns = compute_next_ns(poll_cfg, last_rate_limit, std.perf.now_ns())
+                                }
+                                .None => {
+                                    let wait = retry_wait_secs(poll_cfg, last_rate_limit)
+                                    next_poll_ns = std.perf.now_ns() + wait * 1_000_000_000u64
+                                }
+                            }
                         }
                     }
                     .Stop => {

@@ -131,6 +131,24 @@ priv fn apply_worker_event(mut s: blithub.state.State, move ev: blithub.poller.W
             s.loading_detail = false
             .None
         }
+        .WorkspaceRepoDetected { dir, repo, error } => {
+            let _ = dir
+            match repo {
+                .Some(r) => {
+                    let key = "${r.owner}/${r.name}"
+                    s.repo = .Some(r)
+                    s.repo_input.set(key)
+                    s.last_error = error
+                    s.loading_dashboard = true
+                }
+                .None => {
+                    if error.len() > 0 {
+                        s.last_error = error
+                    }
+                }
+            }
+            .None
+        }
     }
 }
 

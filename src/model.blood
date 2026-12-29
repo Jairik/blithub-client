@@ -136,6 +136,12 @@ pub struct RepoRef {
     pub name: str
 }
 
+pub struct DirEntryInfo {
+    pub name: str
+    pub path: str
+    pub is_git_repo: bool
+}
+
 pub struct DashboardPayload {
     pub repo: RepoRef
     pub is_org: bool = false
@@ -164,6 +170,8 @@ pub struct AppConfig {
     pub split_left: f32 = 0.33
     pub split_mid: f32 = 0.34
     pub recent_repos: Vec<str> = []
+    pub last_workspace_dir: str = ""
+    pub recent_workspaces: Vec<str> = []
 }
 
 pub fn parse_repo_ref(raw: str) -> Option<RepoRef> {

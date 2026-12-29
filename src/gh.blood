@@ -778,6 +778,30 @@ pub fn detect_current_repo() -> Option<blithub.model.RepoRef> needs { std.sys.Pr
     blithub.model.parse_repo_ref(out.stdout)
 }
 
+pub fn detect_repo_in_dir(dir: str) -> Option<blithub.model.RepoRef> needs { std.sys.Process } {
+    let cmd = std.sys.command("gh")
+    std.sys.arg(mut cmd, "repo")
+    std.sys.arg(mut cmd, "view")
+    std.sys.arg(mut cmd, "--json")
+    std.sys.arg(mut cmd, "nameWithOwner")
+    std.sys.arg(mut cmd, "--jq")
+    std.sys.arg(mut cmd, ".nameWithOwner")
+    std.sys.in_dir(mut cmd, dir)
+    std.sys.timeout(mut cmd, 5_000_000_000u64)
+    let out = try {
+        std.sys.Process.run_status(cmd)?
+    } catch {
+        std.sys.IoError { .. } => return .None,
+    }
+    if out.timed_out { return .None }
+    let ok = match out.status {
+        .Code { code } => code == 0u8,
+        _ => false,
+    }
+    if !ok { return .None }
+    blithub.model.parse_repo_ref(out.stdout)
+}
+
 pub fn detect_current_user() -> str needs { std.sys.Process } {
     let cmd = std.sys.command("gh")
     std.sys.arg(mut cmd, "api")

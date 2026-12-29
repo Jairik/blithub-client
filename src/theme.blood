@@ -8,6 +8,12 @@ pub enum ThemeId {
     GruvboxWarm
     GitHubLight
     SolarizedLight
+    CatppuccinMocha
+    Dracula
+    RosePine
+    OneDarkPro
+    KanagawaWave
+    CatppuccinLatte
 }
 
 pub fn all_themes() -> Vec<ThemeId> {
@@ -18,6 +24,12 @@ pub fn all_themes() -> Vec<ThemeId> {
     v.push(.GruvboxWarm)
     v.push(.GitHubLight)
     v.push(.SolarizedLight)
+    v.push(.CatppuccinMocha)
+    v.push(.Dracula)
+    v.push(.RosePine)
+    v.push(.OneDarkPro)
+    v.push(.KanagawaWave)
+    v.push(.CatppuccinLatte)
     v
 }
 
@@ -29,6 +41,12 @@ pub fn theme_slug(id: ThemeId) -> str {
         .GruvboxWarm => "gruvbox-warm"
         .GitHubLight => "github-light"
         .SolarizedLight => "solarized-light"
+        .CatppuccinMocha => "catppuccin-mocha"
+        .Dracula => "dracula"
+        .RosePine => "rose-pine"
+        .OneDarkPro => "one-dark-pro"
+        .KanagawaWave => "kanagawa-wave"
+        .CatppuccinLatte => "catppuccin-latte"
     }
 }
 
@@ -40,6 +58,12 @@ pub fn theme_label(id: ThemeId) -> str {
         .GruvboxWarm => "Gruvbox Warm"
         .GitHubLight => "GitHub Light"
         .SolarizedLight => "Solarized Light"
+        .CatppuccinMocha => "Catppuccin Mocha"
+        .Dracula => "Dracula"
+        .RosePine => "Rose Pine"
+        .OneDarkPro => "One Dark Pro"
+        .KanagawaWave => "Kanagawa Wave"
+        .CatppuccinLatte => "Catppuccin Latte"
     }
 }
 
@@ -50,6 +74,12 @@ pub fn theme_from_slug(s: str) -> ThemeId {
     else if t == "gruvbox-warm" || t == "gruvbox" { .GruvboxWarm }
     else if t == "github-light" || t == "github" { .GitHubLight }
     else if t == "solarized-light" || t == "solarized" { .SolarizedLight }
+    else if t == "catppuccin-mocha" || t == "catppuccin" || t == "mocha" { .CatppuccinMocha }
+    else if t == "dracula" { .Dracula }
+    else if t == "rose-pine" || t == "rosepine" || t == "rosé-pine" { .RosePine }
+    else if t == "one-dark-pro" || t == "one-dark" || t == "onedark" { .OneDarkPro }
+    else if t == "kanagawa-wave" || t == "kanagawa" { .KanagawaWave }
+    else if t == "catppuccin-latte" || t == "latte" { .CatppuccinLatte }
     else { .ObsidianMint }
 }
 
@@ -60,7 +90,13 @@ pub fn next_theme(id: ThemeId) -> ThemeId {
         .NordFrost => .GruvboxWarm
         .GruvboxWarm => .GitHubLight
         .GitHubLight => .SolarizedLight
-        .SolarizedLight => .ObsidianMint
+        .SolarizedLight => .CatppuccinMocha
+        .CatppuccinMocha => .Dracula
+        .Dracula => .RosePine
+        .RosePine => .OneDarkPro
+        .OneDarkPro => .KanagawaWave
+        .KanagawaWave => .CatppuccinLatte
+        .CatppuccinLatte => .ObsidianMint
     }
 }
 
@@ -72,6 +108,12 @@ pub fn kit_theme(id: ThemeId) -> ui.tokens.Theme {
         .GruvboxWarm => .Dark
         .GitHubLight => .Light
         .SolarizedLight => .Light
+        .CatppuccinMocha => .Dark
+        .Dracula => .Dark
+        .RosePine => .Dark
+        .OneDarkPro => .Dark
+        .KanagawaWave => .Dark
+        .CatppuccinLatte => .Light
     }
 }
 
@@ -261,6 +303,156 @@ pub fn palette(id: ThemeId) -> Palette {
             row_selected: hex(0xd9e8f2)
             badge_bg: hex(0xe4ddc8)
             scrim: hexa(0x073642, 0.45)
+        }
+        .CatppuccinMocha => Palette {
+            bg: hex(0x1e1e2e)
+            surface: hex(0x24273a)
+            surface_raised: hex(0x313244)
+            surface_sunken: hex(0x181825)
+            toolbar_bg: hex(0x1e1e2e)
+            border: hex(0x313244)
+            border_focus: hex(0xcba6f7)
+            text: hex(0xcdd6f4)
+            text_muted: hex(0xa6adc8)
+            text_subtle: hex(0x7f849c)
+            accent: hex(0xcba6f7)
+            accent_hover: hex(0xd8bff9)
+            accent_text: hex(0x1e1e2e)
+            ok: hex(0xa6e3a1)
+            warn: hex(0xf9e2af)
+            danger: hex(0xf38ba8)
+            merged: hex(0xb4befe)
+            draft: hex(0x7f849c)
+            info: hex(0x89dceb)
+            row_hover: hex(0x2a2d3e)
+            row_selected: hex(0x3a3a58)
+            badge_bg: hex(0x313244)
+            scrim: hexa(0x000000, 0.6)
+        }
+        .Dracula => Palette {
+            bg: hex(0x282a36)
+            surface: hex(0x303341)
+            surface_raised: hex(0x44475a)
+            surface_sunken: hex(0x20222c)
+            toolbar_bg: hex(0x2b2d39)
+            border: hex(0x44475a)
+            border_focus: hex(0xbd93f9)
+            text: hex(0xf8f8f2)
+            text_muted: hex(0xb9bbcd)
+            text_subtle: hex(0x7f849c)
+            accent: hex(0xbd93f9)
+            accent_hover: hex(0xd0b3fb)
+            accent_text: hex(0x1b1426)
+            ok: hex(0x50fa7b)
+            warn: hex(0xf1fa8c)
+            danger: hex(0xff5555)
+            merged: hex(0xff79c6)
+            draft: hex(0x6272a4)
+            info: hex(0x8be9fd)
+            row_hover: hex(0x353746)
+            row_selected: hex(0x3f3b5c)
+            badge_bg: hex(0x44475a)
+            scrim: hexa(0x000000, 0.6)
+        }
+        .RosePine => Palette {
+            bg: hex(0x191724)
+            surface: hex(0x1f1d2e)
+            surface_raised: hex(0x26233a)
+            surface_sunken: hex(0x14121d)
+            toolbar_bg: hex(0x1b1927)
+            border: hex(0x403d52)
+            border_focus: hex(0xebbcba)
+            text: hex(0xe0def4)
+            text_muted: hex(0x908caa)
+            text_subtle: hex(0x6e6a86)
+            accent: hex(0xebbcba)
+            accent_hover: hex(0xf3cfcd)
+            accent_text: hex(0x1f1420)
+            ok: hex(0x9ccfd8)
+            warn: hex(0xf6c177)
+            danger: hex(0xeb6f92)
+            merged: hex(0xc4a7e7)
+            draft: hex(0x6e6a86)
+            info: hex(0x31748f)
+            row_hover: hex(0x26233a)
+            row_selected: hex(0x322f47)
+            badge_bg: hex(0x26233a)
+            scrim: hexa(0x000000, 0.6)
+        }
+        .OneDarkPro => Palette {
+            bg: hex(0x282c34)
+            surface: hex(0x21252b)
+            surface_raised: hex(0x2c313a)
+            surface_sunken: hex(0x1b1f24)
+            toolbar_bg: hex(0x24282f)
+            border: hex(0x3a404b)
+            border_focus: hex(0x61afef)
+            text: hex(0xabb2bf)
+            text_muted: hex(0x868e9c)
+            text_subtle: hex(0x636b78)
+            accent: hex(0x61afef)
+            accent_hover: hex(0x7dc0f5)
+            accent_text: hex(0x0d1824)
+            ok: hex(0x98c379)
+            warn: hex(0xe5c07b)
+            danger: hex(0xe06c75)
+            merged: hex(0xc678dd)
+            draft: hex(0x6b7280)
+            info: hex(0x56b6c2)
+            row_hover: hex(0x2b3038)
+            row_selected: hex(0x2f3b4d)
+            badge_bg: hex(0x2c313a)
+            scrim: hexa(0x000000, 0.6)
+        }
+        .KanagawaWave => Palette {
+            bg: hex(0x1f1f28)
+            surface: hex(0x2a2a37)
+            surface_raised: hex(0x363646)
+            surface_sunken: hex(0x16161d)
+            toolbar_bg: hex(0x23232e)
+            border: hex(0x3b3b4d)
+            border_focus: hex(0x7e9cd8)
+            text: hex(0xdcd7ba)
+            text_muted: hex(0xa6a69c)
+            text_subtle: hex(0x72727e)
+            accent: hex(0x7e9cd8)
+            accent_hover: hex(0x9bb3e4)
+            accent_text: hex(0x141a28)
+            ok: hex(0x98bb6c)
+            warn: hex(0xe6c384)
+            danger: hex(0xc34043)
+            merged: hex(0x957fb8)
+            draft: hex(0x72727e)
+            info: hex(0x7fb4ca)
+            row_hover: hex(0x2f2f3f)
+            row_selected: hex(0x353a52)
+            badge_bg: hex(0x363646)
+            scrim: hexa(0x000000, 0.6)
+        }
+        .CatppuccinLatte => Palette {
+            bg: hex(0xeff1f5)
+            surface: hex(0xffffff)
+            surface_raised: hex(0xf5f6fa)
+            surface_sunken: hex(0xe6e9ef)
+            toolbar_bg: hex(0xf5f6fa)
+            border: hex(0xccd0da)
+            border_focus: hex(0x8839ef)
+            text: hex(0x4c4f69)
+            text_muted: hex(0x6c6f85)
+            text_subtle: hex(0x8c8fa1)
+            accent: hex(0x8839ef)
+            accent_hover: hex(0x6f2bd4)
+            accent_text: hex(0xffffff)
+            ok: hex(0x40a02b)
+            warn: hex(0xdf8e1d)
+            danger: hex(0xd20f39)
+            merged: hex(0x7287fd)
+            draft: hex(0x8c8fa1)
+            info: hex(0x209fb5)
+            row_hover: hex(0xf2f4f8)
+            row_selected: hex(0xe8e0fb)
+            badge_bg: hex(0xe6e9ef)
+            scrim: hexa(0x4c4f69, 0.45)
         }
     }
 }

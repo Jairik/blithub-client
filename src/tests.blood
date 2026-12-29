@@ -349,14 +349,20 @@ test "poll clamping and preset mapping" {
     assert blithub.model.preset_for_secs(true, 45u64) is .Custom
 }
 
-test "theme cycling and slug roundtrip covers all six themes" {
+test "theme cycling and slug roundtrip covers all twelve themes" {
     let themes = blithub.theme.all_themes()
-    assert themes.len() == 6u64
+    assert themes.len() == 12u64
     assert blithub.theme.theme_from_slug("midnight") is .MidnightTokyo
     assert blithub.theme.theme_from_slug("nord") is .NordFrost
     assert blithub.theme.theme_from_slug("gruvbox") is .GruvboxWarm
     assert blithub.theme.theme_from_slug("github") is .GitHubLight
     assert blithub.theme.theme_from_slug("solarized") is .SolarizedLight
+    assert blithub.theme.theme_from_slug("catppuccin-mocha") is .CatppuccinMocha
+    assert blithub.theme.theme_from_slug("dracula") is .Dracula
+    assert blithub.theme.theme_from_slug("rose-pine") is .RosePine
+    assert blithub.theme.theme_from_slug("one-dark-pro") is .OneDarkPro
+    assert blithub.theme.theme_from_slug("kanagawa-wave") is .KanagawaWave
+    assert blithub.theme.theme_from_slug("catppuccin-latte") is .CatppuccinLatte
     assert blithub.theme.theme_from_slug("unknown-theme") is .ObsidianMint
 
     for i in 0..themes.len() {
@@ -370,6 +376,12 @@ test "theme cycling and slug roundtrip covers all six themes" {
     assert blithub.theme.kit_theme(.NordFrost) is .Dark
     assert blithub.theme.kit_theme(.GitHubLight) is .Light
     assert blithub.theme.kit_theme(.SolarizedLight) is .Light
+    assert blithub.theme.kit_theme(.CatppuccinMocha) is .Dark
+    assert blithub.theme.kit_theme(.Dracula) is .Dark
+    assert blithub.theme.kit_theme(.RosePine) is .Dark
+    assert blithub.theme.kit_theme(.OneDarkPro) is .Dark
+    assert blithub.theme.kit_theme(.KanagawaWave) is .Dark
+    assert blithub.theme.kit_theme(.CatppuccinLatte) is .Light
 
     let cur = blithub.theme.ThemeId.ObsidianMint
     let seen = 0u64
@@ -377,14 +389,20 @@ test "theme cycling and slug roundtrip covers all six themes" {
         cur = blithub.theme.next_theme(cur)
         seen += 1u64
     }
-    assert seen == 6u64
+    assert seen == 12u64
     assert cur is .ObsidianMint
     assert blithub.theme.next_theme(.ObsidianMint) is .MidnightTokyo
     assert blithub.theme.next_theme(.MidnightTokyo) is .NordFrost
     assert blithub.theme.next_theme(.NordFrost) is .GruvboxWarm
     assert blithub.theme.next_theme(.GruvboxWarm) is .GitHubLight
     assert blithub.theme.next_theme(.GitHubLight) is .SolarizedLight
-    assert blithub.theme.next_theme(.SolarizedLight) is .ObsidianMint
+    assert blithub.theme.next_theme(.SolarizedLight) is .CatppuccinMocha
+    assert blithub.theme.next_theme(.CatppuccinMocha) is .Dracula
+    assert blithub.theme.next_theme(.Dracula) is .RosePine
+    assert blithub.theme.next_theme(.RosePine) is .OneDarkPro
+    assert blithub.theme.next_theme(.OneDarkPro) is .KanagawaWave
+    assert blithub.theme.next_theme(.KanagawaWave) is .CatppuccinLatte
+    assert blithub.theme.next_theme(.CatppuccinLatte) is .ObsidianMint
 }
 
 test "theme selection, cycling, and density toggle update state and save config" {
@@ -731,6 +749,40 @@ test "shell declares main plus popped-out windows and omits docked ones" {
     s.popped_projects = false
     s.popped_detail = false
     assert declared_window_count(s) == 1u64
+}
+
+test "workspace dir helpers, cli --dir, and old config defaults" {
+    let args: Vec<str> = ["-d", "/tmp/proj", "--theme=dracula"]
+    let cli = blithub.config.parse_cli_args(args)
+    assert cli.dir == "/tmp/proj"
+    assert cli.theme == "dracula"
+    let args2: Vec<str> = ["--dir=/home/jj/work"]
+    let cli2 = blithub.config.parse_cli_args(args2)
+    assert cli2.dir == "/home/jj/work"
+
+    assert blithub.config.parent_dir("/") == "/"
+    assert blithub.config.parent_dir("/home/jj/work") == "/home/jj"
+    assert blithub.config.dir_basename("/home/jj/work") == "work"
+    assert blithub.config.dir_basename("/") == "/"
+
+    let recents: Vec<str> = ["/a", "/b", "/c", "/d", "/e", "/f", "/g", "/h", "/i"]
+    let updated = blithub.config.record_recent_workspace(recents, "/c")
+    assert updated.len() == 8u64
+    assert updated[0] == "/c"
+    assert updated[1] == "/a"
+    assert updated[2] == "/b"
+
+    let old_json = "{\"repo\":\"acme/widgets\",\"theme_name\":\"dracula\"}"
+    let old_ok = try {
+        let cfg = std.json.decode<blithub.model.AppConfig>(old_json)?
+        assert cfg.repo == "acme/widgets"
+        assert cfg.last_workspace_dir == ""
+        assert cfg.recent_workspaces.len() == 0u64
+        true
+    } catch {
+        std.json.Bad { .. } => false,
+    }
+    assert old_ok
 }
 
 test "headless Runner opens, pops out, and docks back windows" {
