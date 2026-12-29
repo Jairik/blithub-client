@@ -348,6 +348,111 @@ test "adaptive backoff thresholds and effective poll interval" {
     assert blithub.model.effective_poll_secs(cfg_disabled, rl_with(5000u64)) == 0u64
 }
 
+test "quota runway math, duration formatting, and summaries" {
+    let cfg_on = blithub.model.PollConfig { enabled: true, interval_secs: 30u64, adaptive_backoff: true }
+    let cfg_off = blithub.model.PollConfig { enabled: false, interval_secs: 30u64, adaptive_backoff: true }
+    let cfg_flat = blithub.model.PollConfig { enabled: true, interval_secs: 10u64, adaptive_backoff: false }
+
+    let rl_cost0 = blithub.model.RateLimitInfo {
+        limit: 5000u64
+        remaining: 5000u64
+        cost: 0u64
+        known: true
+    }
+    assert blithub.model.quota_cost_per_poll(rl_cost0) == 2u64
+    assert blithub.model.quota_cost_per_poll(rl_with(5000u64)) == 1u64
+
+    let rl_unknown = blithub.model.RateLimitInfo { known: false }
+    assert blithub.model.seconds_until_quota_exhausted(cfg_on, rl_unknown) is .None
+    assert blithub.model.quota_cost_per_poll(rl_unknown) == 2u64
+
+    let rl_mid = blithub.model.RateLimitInfo {
+        limit: 5000u64
+        remaining: 2500u64
+        cost: 2u64
+        known: true
+    }
+    // Normal backoff: 30s interval, 1250 polls left -> 37,500s.
+    match blithub.model.seconds_until_quota_exhausted(cfg_on, rl_mid) {
+        .Some(secs) => assert secs == 37500u64,
+        .None => assert false,
+    }
+    assert blithub.model.seconds_until_quota_exhausted(cfg_off, rl_mid) is .None
+
+    let rl_slow = blithub.model.RateLimitInfo {
+        limit: 5000u64
+        remaining: 999u64
+        cost: 2u64
+        known: true
+    }
+    // Slow2x: 60s interval, 499 polls left -> 29,940s.
+    match blithub.model.seconds_until_quota_exhausted(cfg_on, rl_slow) {
+        .Some(secs) => assert secs == 29940u64,
+        .None => assert false,
+    }
+
+    let rl_paused = blithub.model.RateLimitInfo {
+        limit: 5000u64
+        remaining: 249u64
+        cost: 2u64
+        known: true
+    }
+    assert blithub.model.seconds_until_quota_exhausted(cfg_on, rl_paused) is .None
+
+    assert blithub.model.format_duration_short(0u64) == "0s"
+    assert blithub.model.format_duration_short(59u64) == "59s"
+    assert blithub.model.format_duration_short(60u64) == "1m"
+    assert blithub.model.format_duration_short(3599u64) == "59m"
+    assert blithub.model.format_duration_short(3600u64) == "1h"
+    assert blithub.model.format_duration_short(3660u64) == "1h 1m"
+    assert blithub.model.format_duration_short(86399u64) == "23h 59m"
+    assert blithub.model.format_duration_short(86400u64) == "1d"
+    assert blithub.model.format_duration_short(90000u64) == "1d 1h"
+    assert blithub.model.format_duration_short(176400u64) == "2d 1h"
+
+    assert blithub.model.quota_remaining_fraction(rl_unknown) == 1.0
+    let rl_zero_limit = blithub.model.RateLimitInfo {
+        limit: 0u64
+        remaining: 0u64
+        known: true
+    }
+    assert blithub.model.quota_remaining_fraction(rl_zero_limit) == 1.0
+    assert blithub.model.quota_remaining_fraction(rl_mid) == 0.5
+    let rl_over = blithub.model.RateLimitInfo {
+        limit: 100u64
+        remaining: 250u64
+        known: true
+    }
+    assert blithub.model.quota_remaining_fraction(rl_over) == 1.0
+    assert blithub.model.quota_remaining_fraction(rl_with(0u64)) == 0.0
+
+    assert blithub.model.quota_runway_summary(cfg_on, rl_unknown) == "Quota: awaiting first fetch"
+    assert blithub.model.quota_runway_summary(cfg_off, rl_mid) == "Auto-poll off"
+    assert blithub.model.quota_runway_summary(cfg_on, rl_paused) == "Polling paused (low quota)"
+
+    let rl_full = blithub.model.RateLimitInfo {
+        limit: 5000u64
+        remaining: 5000u64
+        cost: 2u64
+        known: true
+    }
+    assert blithub.model.quota_runway_summary(cfg_on, rl_full) == "Limit in 20h 50m (safe, >1h reset)"
+    assert blithub.model.format_eta_compact(cfg_on, rl_full) == "~20h 50m safe"
+
+    let rl_soon = blithub.model.RateLimitInfo {
+        limit: 5000u64
+        remaining: 600u64
+        cost: 2u64
+        known: true
+    }
+    assert blithub.model.quota_runway_summary(cfg_flat, rl_soon) == "Hits limit in 50m"
+    assert blithub.model.format_eta_compact(cfg_flat, rl_soon) == "!50m to limit"
+
+    assert blithub.model.format_eta_compact(cfg_on, rl_unknown) == "ETA --"
+    assert blithub.model.format_eta_compact(cfg_off, rl_mid) == "poll off"
+    assert blithub.model.format_eta_compact(cfg_on, rl_paused) == "paused"
+}
+
 test "poll clamping and preset mapping" {
     assert blithub.model.clamp_poll_secs(0u64) == 0u64
     assert blithub.model.clamp_poll_secs(1u64) == 10u64
@@ -366,9 +471,9 @@ test "poll clamping and preset mapping" {
     assert blithub.model.preset_for_secs(true, 45u64) is .Custom
 }
 
-test "theme cycling and slug roundtrip covers all twelve themes" {
+test "theme cycling and slug roundtrip covers all twenty-four themes" {
     let themes = blithub.theme.all_themes()
-    assert themes.len() == 12u64
+    assert themes.len() == 24u64
     assert blithub.theme.theme_from_slug("midnight") is .MidnightTokyo
     assert blithub.theme.theme_from_slug("nord") is .NordFrost
     assert blithub.theme.theme_from_slug("gruvbox") is .GruvboxWarm
@@ -380,6 +485,18 @@ test "theme cycling and slug roundtrip covers all twelve themes" {
     assert blithub.theme.theme_from_slug("one-dark-pro") is .OneDarkPro
     assert blithub.theme.theme_from_slug("kanagawa-wave") is .KanagawaWave
     assert blithub.theme.theme_from_slug("catppuccin-latte") is .CatppuccinLatte
+    assert blithub.theme.theme_from_slug("linear") is .Linear
+    assert blithub.theme.theme_from_slug("whirl") is .Whirl
+    assert blithub.theme.theme_from_slug("forest") is .Forest
+    assert blithub.theme.theme_from_slug("ghostty-dark") is .GhosttyDark
+    assert blithub.theme.theme_from_slug("everforest") is .EverforestDark
+    assert blithub.theme.theme_from_slug("ayu-mirage") is .AyuMirage
+    assert blithub.theme.theme_from_slug("monokai-pro") is .MonokaiPro
+    assert blithub.theme.theme_from_slug("vesper") is .Vesper
+    assert blithub.theme.theme_from_slug("synthwave-84") is .Synthwave84
+    assert blithub.theme.theme_from_slug("poimandres") is .Poimandres
+    assert blithub.theme.theme_from_slug("solarized-dark") is .SolarizedDark
+    assert blithub.theme.theme_from_slug("cyberpunk-noir") is .CyberpunkNoir
     assert blithub.theme.theme_from_slug("unknown-theme") is .ObsidianMint
 
     for i in 0..themes.len() {
@@ -399,6 +516,18 @@ test "theme cycling and slug roundtrip covers all twelve themes" {
     assert blithub.theme.kit_theme(.OneDarkPro) is .Dark
     assert blithub.theme.kit_theme(.KanagawaWave) is .Dark
     assert blithub.theme.kit_theme(.CatppuccinLatte) is .Light
+    assert blithub.theme.kit_theme(.Linear) is .Dark
+    assert blithub.theme.kit_theme(.Whirl) is .Dark
+    assert blithub.theme.kit_theme(.Forest) is .Dark
+    assert blithub.theme.kit_theme(.GhosttyDark) is .Dark
+    assert blithub.theme.kit_theme(.EverforestDark) is .Dark
+    assert blithub.theme.kit_theme(.AyuMirage) is .Dark
+    assert blithub.theme.kit_theme(.MonokaiPro) is .Dark
+    assert blithub.theme.kit_theme(.Vesper) is .Dark
+    assert blithub.theme.kit_theme(.Synthwave84) is .Dark
+    assert blithub.theme.kit_theme(.Poimandres) is .Dark
+    assert blithub.theme.kit_theme(.SolarizedDark) is .Dark
+    assert blithub.theme.kit_theme(.CyberpunkNoir) is .Dark
 
     let cur = blithub.theme.ThemeId.ObsidianMint
     let seen = 0u64
@@ -406,7 +535,7 @@ test "theme cycling and slug roundtrip covers all twelve themes" {
         cur = blithub.theme.next_theme(cur)
         seen += 1u64
     }
-    assert seen == 12u64
+    assert seen == 24u64
     assert cur is .ObsidianMint
     assert blithub.theme.next_theme(.ObsidianMint) is .MidnightTokyo
     assert blithub.theme.next_theme(.MidnightTokyo) is .NordFrost
@@ -419,7 +548,19 @@ test "theme cycling and slug roundtrip covers all twelve themes" {
     assert blithub.theme.next_theme(.RosePine) is .OneDarkPro
     assert blithub.theme.next_theme(.OneDarkPro) is .KanagawaWave
     assert blithub.theme.next_theme(.KanagawaWave) is .CatppuccinLatte
-    assert blithub.theme.next_theme(.CatppuccinLatte) is .ObsidianMint
+    assert blithub.theme.next_theme(.CatppuccinLatte) is .Linear
+    assert blithub.theme.next_theme(.Linear) is .Whirl
+    assert blithub.theme.next_theme(.Whirl) is .Forest
+    assert blithub.theme.next_theme(.Forest) is .GhosttyDark
+    assert blithub.theme.next_theme(.GhosttyDark) is .EverforestDark
+    assert blithub.theme.next_theme(.EverforestDark) is .AyuMirage
+    assert blithub.theme.next_theme(.AyuMirage) is .MonokaiPro
+    assert blithub.theme.next_theme(.MonokaiPro) is .Vesper
+    assert blithub.theme.next_theme(.Vesper) is .Synthwave84
+    assert blithub.theme.next_theme(.Synthwave84) is .Poimandres
+    assert blithub.theme.next_theme(.Poimandres) is .SolarizedDark
+    assert blithub.theme.next_theme(.SolarizedDark) is .CyberpunkNoir
+    assert blithub.theme.next_theme(.CyberpunkNoir) is .ObsidianMint
 }
 
 test "theme selection, cycling, and density toggle update state and save config" {
@@ -936,7 +1077,7 @@ test "workspace selection, browse actions, and modal open action" {
     assert s.active_modal is .ProjectPicker
 }
 
-test "project picker, keybindings, and 12-theme picker render headless" {
+test "project picker, keybindings, and 24-theme picker render headless" {
     let s = sample_state()
     s.active_modal = .ProjectPicker
     s.workspace_input.set("/home/jj/work")
@@ -959,7 +1100,7 @@ test "project picker, keybindings, and 12-theme picker render headless" {
     assert headless_main_nodes(sk) > 0u64
 
     let themes = blithub.theme.all_themes()
-    assert themes.len() == 12u64
+    assert themes.len() == 24u64
     for i in 0..themes.len() {
         let st = sample_state()
         st.active_modal = .ThemePicker

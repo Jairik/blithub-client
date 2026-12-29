@@ -232,3 +232,59 @@ pub fn matches_query(haystack: str, query: str) -> bool {
     if q.len() == 0 { return true }
     std.text.contains(std.text.lower(haystack), q)
 }
+
+pub fn quota_cost_per_poll(rl: RateLimitInfo) -> u64 {
+    if rl.cost > 0u64 { rl.cost } else { 2u64 }
+}
+
+pub fn seconds_until_quota_exhausted(cfg: PollConfig, rl: RateLimitInfo) -> Option<u64> {
+    if !rl.known { return .None }
+    let eff = effective_poll_secs(cfg, rl)
+    if eff == 0u64 { return .None }
+    let cost = quota_cost_per_poll(rl)
+    let polls_left = rl.remaining / cost
+    .Some(polls_left * eff)
+}
+
+pub fn format_duration_short(secs: u64) -> str {
+    if secs < 60u64 { return "${secs}s" }
+    if secs < 3600u64 { return "${secs / 60u64}m" }
+    if secs < 86400u64 {
+        let hours = secs / 3600u64
+        let mins = (secs % 3600u64) / 60u64
+        if mins == 0u64 { return "${hours}h" }
+        return "${hours}h ${mins}m"
+    }
+    let days = secs / 86400u64
+    let hours = (secs % 86400u64) / 3600u64
+    if hours == 0u64 { return "${days}d" }
+    "${days}d ${hours}h"
+}
+
+pub fn quota_remaining_fraction(rl: RateLimitInfo) -> f32 {
+    if !rl.known || rl.limit == 0u64 { return 1.0 }
+    let rem = if rl.remaining > rl.limit { rl.limit } else { rl.remaining }
+    rem.to_f32() / rl.limit.to_f32()
+}
+
+pub fn quota_runway_summary(cfg: PollConfig, rl: RateLimitInfo) -> str {
+    if !rl.known { return "Quota: awaiting first fetch" }
+    if !cfg.enabled { return "Auto-poll off" }
+    if effective_poll_secs(cfg, rl) == 0u64 { return "Polling paused (low quota)" }
+    match seconds_until_quota_exhausted(cfg, rl) {
+        .Some(secs) if secs >= 3600u64 => "Limit in ${format_duration_short(secs)} (safe, >1h reset)"
+        .Some(secs) => "Hits limit in ${format_duration_short(secs)}"
+        .None => "Quota: --"
+    }
+}
+
+pub fn format_eta_compact(cfg: PollConfig, rl: RateLimitInfo) -> str {
+    if !rl.known { return "ETA --" }
+    if !cfg.enabled { return "poll off" }
+    if effective_poll_secs(cfg, rl) == 0u64 { return "paused" }
+    match seconds_until_quota_exhausted(cfg, rl) {
+        .Some(secs) if secs >= 3600u64 => "~${format_duration_short(secs)} safe"
+        .Some(secs) => "!${format_duration_short(secs)} to limit"
+        .None => "ETA --"
+    }
+}
