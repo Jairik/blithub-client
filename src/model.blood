@@ -247,6 +247,42 @@ pub fn seconds_until_quota_exhausted(cfg: PollConfig, rl: RateLimitInfo) -> Opti
     .Some(polls_left * eff)
 }
 
+pub fn format_short_date(iso: str) -> str {
+    let s = std.text.trim(iso)
+    if s.len() < 10u64 { return "" }
+    if std.text.byte(s, 4u64) != '-' || std.text.byte(s, 7u64) != '-' { return "" }
+    let m0 = std.text.byte(s, 5u64)
+    let m1 = std.text.byte(s, 6u64)
+    let d0 = std.text.byte(s, 8u64)
+    let d1 = std.text.byte(s, 9u64)
+    if m0 < '0' || m0 > '9' || m1 < '0' || m1 > '9' { return "" }
+    if d0 < '0' || d0 > '9' || d1 < '0' || d1 > '9' { return "" }
+    let month = (m0 - '0').to_u64() * 10u64 + (m1 - '0').to_u64()
+    let day = (d0 - '0').to_u64() * 10u64 + (d1 - '0').to_u64()
+    if month < 1u64 || month > 12u64 || day < 1u64 || day > 31u64 { return "" }
+    let mon = match month {
+        1u64 => "Jan"
+        2u64 => "Feb"
+        3u64 => "Mar"
+        4u64 => "Apr"
+        5u64 => "May"
+        6u64 => "Jun"
+        7u64 => "Jul"
+        8u64 => "Aug"
+        9u64 => "Sep"
+        10u64 => "Oct"
+        11u64 => "Nov"
+        _ => "Dec"
+    }
+    "${mon} ${day}"
+}
+
+pub fn format_comment_meta(count: u64) -> str {
+    if count == 0u64 { return "" }
+    if count == 1u64 { return "1 cmt" }
+    "${count} cmts"
+}
+
 pub fn format_duration_short(secs: u64) -> str {
     if secs < 60u64 { return "${secs}s" }
     if secs < 3600u64 { return "${secs / 60u64}m" }

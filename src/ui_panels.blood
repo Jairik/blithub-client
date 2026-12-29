@@ -233,6 +233,19 @@ priv fn number_badge(
     })
 }
 
+priv fn status_dot(
+    mut v: ui.View<blithub.state.Msg>,
+    key: str,
+    tone: ui.Color,
+    p: blithub.theme.Palette,
+) {
+    let dot_st = v.style(ui.Style {
+        bg: .Some(tone)
+        radius: 4.0
+    })
+    v.rect(key, ui.Box { style: dot_st, w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 } })
+}
+
 priv fn label_tone(lbl: blithub.model.Label, p: blithub.theme.Palette) -> ui.Color {
     let base = blithub.theme.parse_hex_color(lbl.color, p.info)
     ui.Color.mix_srgb(base, p.text, 0.30)
@@ -541,15 +554,19 @@ priv fn draw_issue_list(
     m: blithub.theme.DensityMetrics,
     popout: bool,
 ) {
-    let row_idle = v.style(blithub.theme.row_style(p, m, false, false))
-    let row_sel = v.style(blithub.theme.row_style(p, m, false, true))
+    let row_idle = v.style(blithub.theme.flat_row_style(p, m, false, false))
+    let row_sel = v.style(blithub.theme.flat_row_style(p, m, false, true))
+    let divider_st = v.style(blithub.theme.divider_style(p))
+    let sel_bar_st = v.style(ui.Style { bg: .Some(p.accent), radius: 2.0 })
+    let bar_idle_st = v.style(ui.Style { radius: 2.0 })
     let title_st = v.style(text_style(p, m.font_title, ui.FACE_SEMIBOLD, p.text))
     let meta_st = v.style(text_style(p, m.font_meta, ui.FACE_REGULAR, p.text_muted))
+    let date_st = v.style(text_style(p, m.font_meta, ui.FACE_REGULAR, p.text_subtle))
     let empty_st = v.style(text_style(p, m.font_body, ui.FACE_REGULAR, p.text_subtle))
     let items = blithub.state.filtered_issues(s)
     let has_any = s.issues.len() > 0
 
-    v.scroll("issues_scroll", ui.Box { w: .Fill, h: .Fill, gap: m.gap }, |mut v| {
+    v.scroll("issues_scroll", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }, |mut v| {
         if items.len() == 0 {
             v.col("issues_empty", ui.Box { w: .Fill, h: .Hug, align: .Center, pad: ui.Insets.all(m.row_pad_y * 2.0) }, |mut v| {
                 v.text("issues_empty_t", if has_any { "No matching issues" } else { "No issues loaded" }, empty_st)
@@ -570,24 +587,37 @@ priv fn draw_issue_list(
                 .SelectIssue { number: issue.number }
             }
             let row_st = if selected { row_sel } else { row_idle }
+            let bar_st = if selected { sel_bar_st } else { bar_idle_st }
             let tone = state_color(p, issue.state, false)
-            let state_text = std.text.upper(std.text.trim(issue.state))
+            let date_text = blithub.model.format_short_date(issue.updated_at)
+            if date_text.len() == 0u64 {
+                date_text = blithub.model.format_short_date(issue.created_at)
+            }
+            let comments_text = blithub.model.format_comment_meta(issue.comment_count)
             let assignee_text = if issue.assignees.len() > 0u64 {
                 " · ${join_strings(issue.assignees, ", ")}"
             } else {
                 ""
             }
-            v.col("issue_row_${issue.number}", ui.Box { style: row_st, w: .Fill, h: .Hug, gap: 3.0 }, |mut v| {
-                v.on_click(click_msg.clone())
-                v.row("issue_top", ui.Box { w: .Fill, h: .Hug, gap: m.gap, align: .Center }, |mut v| {
-                    pill(mut v, "state", state_text, tone, p)
-                    number_badge(mut v, "num_badge", issue.number, p, m)
-                    v.text_box("title", issue.title, .Fill, .Hug, title_st)
+            v.col("issue_row_item_${issue.number}", ui.Box { w: .Fill, h: .Hug, gap: 0.0 }, |mut v| {
+                v.row("issue_row_${issue.number}", ui.Box { style: row_st, w: .Fill, h: .Hug, gap: m.gap, align: .Center }, |mut v| {
+                    v.on_click(click_msg.clone())
+                    v.rect("issue_sel_bar", ui.Box { style: bar_st, w: .Fixed { pt: 3.0 }, h: .Fixed { pt: 22.0 } })
+                    v.col("issue_body_${issue.number}", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }, |mut v| {
+                        v.row("issue_top", ui.Box { w: .Fill, h: .Hug, gap: m.gap, align: .Center }, |mut v| {
+                            status_dot(mut v, "state_dot", tone, p)
+                            number_badge(mut v, "num_badge", issue.number, p, m)
+                            v.text_box("title", issue.title, .Fill, .Hug, title_st)
+                            if date_text.len() > 0u64 { v.text("updated", date_text, date_st) }
+                            if comments_text.len() > 0u64 { v.text("comments", comments_text, meta_st) }
+                        })
+                        v.text_box("meta", "@${issue.author}${assignee_text}", .Fill, .Hug, meta_st)
+                        if issue.labels.len() > 0u64 {
+                            draw_label_pills(mut v, "labels", issue.labels, 5u64, p, m)
+                        }
+                    })
                 })
-                v.text_box("meta", "@${issue.author} · ${issue.comment_count} comments${assignee_text}", .Fill, .Hug, meta_st)
-                if issue.labels.len() > 0u64 {
-                    draw_label_pills(mut v, "labels", issue.labels, 5u64, p, m)
-                }
+                v.rect("issue_divider_${issue.number}", ui.Box { style: divider_st, w: .Fill, h: .Fixed { pt: 1.0 } })
             })
         }
     })
@@ -687,24 +717,33 @@ priv fn draw_pr_list(
     m: blithub.theme.DensityMetrics,
     popout: bool,
 ) {
-    let row_idle = v.style(blithub.theme.row_style(p, m, false, false))
-    let row_sel = v.style(blithub.theme.row_style(p, m, false, true))
+    let row_idle = v.style(blithub.theme.flat_row_style(p, m, false, false))
+    let row_sel = v.style(blithub.theme.flat_row_style(p, m, false, true))
+    let divider_st = v.style(blithub.theme.divider_style(p))
+    let sel_bar_st = v.style(ui.Style { bg: .Some(p.accent), radius: 2.0 })
+    let bar_idle_st = v.style(ui.Style { radius: 2.0 })
     let title_st = v.style(text_style(p, m.font_title, ui.FACE_SEMIBOLD, p.text))
     let meta_st = v.style(text_style(p, m.font_meta, ui.FACE_REGULAR, p.text_muted))
+    let date_st = v.style(text_style(p, m.font_meta, ui.FACE_REGULAR, p.text_subtle))
     let branch_st = v.style(text_style(p, m.font_meta, ui.FACE_MONO, p.text_muted))
+    let tree_st = v.style(text_style(p, m.font_meta, ui.FACE_REGULAR, p.text_muted))
     let add_st = v.style(text_style(p, m.font_meta + 0.5, ui.FACE_MONO, p.ok))
     let del_st = v.style(text_style(p, m.font_meta + 0.5, ui.FACE_MONO, p.danger))
     let empty_st = v.style(text_style(p, m.font_body, ui.FACE_REGULAR, p.text_subtle))
     let items = blithub.state.filtered_prs(s)
+    let ordered = blithub.state.order_prs_with_stacks(items)
     let has_any = s.prs.len() > 0
 
-    v.scroll("prs_scroll", ui.Box { w: .Fill, h: .Fill, gap: m.gap }, |mut v| {
-        if items.len() == 0 {
+    v.scroll("prs_scroll", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }, |mut v| {
+        if ordered.len() == 0u64 {
             v.col("prs_empty", ui.Box { w: .Fill, h: .Hug, align: .Center, pad: ui.Insets.all(m.row_pad_y * 2.0) }, |mut v| {
                 v.text("prs_empty_t", if has_any { "No matching pull requests" } else { "No pull requests loaded" }, empty_st)
             })
         }
-        for pr in items {
+        for stack_row in ordered {
+            let pr = stack_row.pr.clone()
+            let depth = stack_row.depth
+            let indent = depth.to_u64().to_f32() * 14.0
             let selected = if popout {
                 s.popout_pr_number > 0u64 && s.popout_pr_number == pr.number
             } else {
@@ -719,32 +758,53 @@ priv fn draw_pr_list(
                 .SelectPr { number: pr.number }
             }
             let row_st = if selected { row_sel } else { row_idle }
+            let bar_st = if selected { sel_bar_st } else { bar_idle_st }
             let tone = state_color(p, pr.state, pr.is_draft)
-            let state_text = std.text.upper(std.text.trim(pr.state))
             let branch_text = pr_branch_text(pr.head_ref, pr.base_ref)
-            v.col("pr_row_${pr.number}", ui.Box { style: row_st, w: .Fill, h: .Hug, gap: 3.0 }, |mut v| {
-                v.on_click(click_msg.clone())
-                v.row("pr_top", ui.Box { w: .Fill, h: .Hug, gap: m.gap, align: .Center }, |mut v| {
-                    pill(mut v, "state", state_text, tone, p)
-                    if pr.is_draft { pill(mut v, "draft", "DRAFT", p.draft, p) }
-                    if pr.ci_state.len() > 0u64 {
-                        pill(mut v, "ci", truncate_str(std.text.upper(pr.ci_state), 10u64), ci_tone(p, pr.ci_state), p)
+            let date_text = blithub.model.format_short_date(pr.updated_at)
+            let comments_text = blithub.model.format_comment_meta(pr.comment_count)
+            v.col("pr_row_item_${pr.number}", ui.Box { w: .Fill, h: .Hug, gap: 0.0 }, |mut v| {
+                v.row("pr_row_${pr.number}", ui.Box {
+                    style: row_st
+                    w: .Fill
+                    h: .Hug
+                    gap: m.gap
+                    align: .Center
+                    pad: ui.Insets {
+                        left: m.row_pad_x + indent
+                        top: m.row_pad_y
+                        right: m.row_pad_x
+                        bottom: m.row_pad_y
                     }
-                    number_badge(mut v, "num_badge", pr.number, p, m)
-                    v.text_box("title", pr.title, .Fill, .Hug, title_st)
+                }, |mut v| {
+                    v.on_click(click_msg.clone())
+                    v.rect("pr_sel_bar", ui.Box { style: bar_st, w: .Fixed { pt: 3.0 }, h: .Fixed { pt: 22.0 } })
+                    v.col("pr_body_${pr.number}", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }, |mut v| {
+                        v.row("pr_top", ui.Box { w: .Fill, h: .Hug, gap: m.gap, align: .Center }, |mut v| {
+                            if depth > 0u32 { v.text("tree", "└", tree_st) }
+                            status_dot(mut v, "state_dot", tone, p)
+                            number_badge(mut v, "num_badge", pr.number, p, m)
+                            v.text_box("title", pr.title, .Fill, .Hug, title_st)
+                            if date_text.len() > 0u64 { v.text("updated", date_text, date_st) }
+                            if comments_text.len() > 0u64 { v.text("comments", comments_text, meta_st) }
+                        })
+                        v.row("pr_branch_row", ui.Box { w: .Fill, h: .Hug, gap: m.gap, align: .Center }, |mut v| {
+                            v.text_box("branches", branch_text, .Fill, .Hug, branch_st)
+                            v.text("adds", "+${pr.additions}", add_st)
+                            v.text("dels", "-${pr.deletions}", del_st)
+                        })
+                        v.row("pr_meta_row", ui.Box { w: .Fill, h: .Hug, gap: m.gap, align: .Center }, |mut v| {
+                            v.text("author", "@${pr.author}", meta_st)
+                            if pr.ci_state.len() > 0u64 {
+                                pill(mut v, "ci", truncate_str(std.text.upper(pr.ci_state), 10u64), ci_tone(p, pr.ci_state), p)
+                            }
+                            if pr.labels.len() > 0u64 {
+                                draw_label_pills(mut v, "pr_labels", pr.labels, 4u64, p, m)
+                            }
+                        })
+                    })
                 })
-                v.row("pr_branch_row", ui.Box { w: .Fill, h: .Hug, gap: m.gap, align: .Center }, |mut v| {
-                    v.text_box("branches", branch_text, .Fill, .Hug, branch_st)
-                    v.text("adds", "+${pr.additions}", add_st)
-                    v.text("dels", "-${pr.deletions}", del_st)
-                })
-                v.row("pr_meta_row", ui.Box { w: .Fill, h: .Hug, gap: m.gap, align: .Center }, |mut v| {
-                    v.text("author", "@${pr.author}", meta_st)
-                    v.text("comments", "${pr.comment_count} comments", meta_st)
-                    if pr.labels.len() > 0u64 {
-                        draw_label_pills(mut v, "pr_labels", pr.labels, 4u64, p, m)
-                    }
-                })
+                v.rect("pr_divider_${pr.number}", ui.Box { style: divider_st, w: .Fill, h: .Fixed { pt: 1.0 } })
             })
         }
     })
@@ -1031,22 +1091,24 @@ priv fn draw_markdown_body(
     v = rendered
 }
 
-priv fn draw_description_card(
+priv fn draw_description_section(
     mut v: ui.View<blithub.state.Msg>,
     key: str,
     body: str,
     p: blithub.theme.Palette,
     m: blithub.theme.DensityMetrics,
 ) {
-    let box_st = v.style(ui.Style {
-        bg: .Some(p.surface_sunken)
-        border: .Some(p.border)
-        border_w: 1.0
-        radius: 6.0
-        pad: ui.Insets.all(m.gap * 1.5)
-    })
-    v.col("${key}_card", ui.Box { style: box_st, w: .Fill, h: .Hug, gap: m.gap }, |mut v| {
-        draw_markdown_body(mut v, body.clone(), p)
+    let divider_st = v.style(blithub.theme.divider_style(p))
+    v.col("${key}_section", ui.Box { w: .Fill, h: .Hug, gap: m.gap }, |mut v| {
+        v.rect("${key}_rule_top", ui.Box { style: divider_st, w: .Fill, h: .Fixed { pt: 1.0 } })
+        v.col("${key}_body", ui.Box {
+            w: .Fill
+            h: .Hug
+            pad: ui.Insets.xy(0.0, m.gap * 0.5)
+        }, |mut v| {
+            draw_markdown_body(mut v, body.clone(), p)
+        })
+        v.rect("${key}_rule_bottom", ui.Box { style: divider_st, w: .Fill, h: .Fixed { pt: 1.0 } })
     })
 }
 
@@ -1057,19 +1119,28 @@ priv fn draw_comments(
     p: blithub.theme.Palette,
     m: blithub.theme.DensityMetrics,
 ) {
+    let divider_st = v.style(blithub.theme.divider_style(p))
+    let head_bar_st = v.style(ui.Style {
+        bg: .Some(blithub.theme.surface_alt(p))
+        radius: 0.0
+        pad: ui.Insets.xy(m.row_pad_x, m.row_pad_y * 0.6)
+    })
     let meta_st = v.style(text_style(p, m.font_meta, ui.FACE_MEDIUM, p.text_muted))
     for ci in 0..comments.len() {
         let c = comments[ci]
-        let box_st = v.style(ui.Style {
-            bg: .Some(p.surface_sunken)
-            border: .Some(p.border)
-            border_w: 1.0
-            radius: 6.0
-            pad: ui.Insets.all(m.gap * 1.5)
-        })
-        v.col("${key}_${ci}", ui.Box { style: box_st, w: .Fill, h: .Hug, gap: m.gap }, |mut v| {
-            v.text("c_meta", "@${c.author} · ${c.created_at}", meta_st)
-            draw_markdown_body(mut v, c.body.clone(), p)
+        v.col("${key}_${ci}", ui.Box { w: .Fill, h: .Hug, gap: 0.0 }, |mut v| {
+            v.row("${key}_head_${ci}", ui.Box { style: head_bar_st, w: .Fill, h: .Hug }, |mut v| {
+                v.text("c_meta", "@${c.author} · ${c.created_at}", meta_st)
+            })
+            v.rect("${key}_head_rule_${ci}", ui.Box { style: divider_st, w: .Fill, h: .Fixed { pt: 1.0 } })
+            v.col("${key}_body_${ci}", ui.Box {
+                w: .Fill
+                h: .Hug
+                pad: ui.Insets.xy(m.row_pad_x, m.gap)
+            }, |mut v| {
+                draw_markdown_body(mut v, c.body.clone(), p)
+            })
+            v.rect("${key}_rule_${ci}", ui.Box { style: divider_st, w: .Fill, h: .Fixed { pt: 1.0 } })
         })
     }
 }
@@ -1093,10 +1164,10 @@ priv fn draw_pr_detail(
     if ix_opt is .Some(ix) {
         let pr = s.prs[ix]
         let tone = state_color(p, pr.state, pr.is_draft)
+        let state_text = if pr.is_draft { "DRAFT" } else { std.text.upper(std.text.trim(pr.state)) }
         v.row("pr_detail_head", ui.Box { w: .Fill, h: .Hug, gap: m.gap, align: .Center }, |mut v| {
             number_badge(mut v, "d_pr_num_badge", pr.number, p, m)
-            pill(mut v, "d_pr_state", pr.state, tone, p)
-            if pr.is_draft { pill(mut v, "d_pr_draft", "DRAFT", p.draft, p) }
+            pill(mut v, "d_pr_state", state_text, tone, p)
             if pr.ci_state.len() > 0 { v.text("d_pr_ci", "CI: ${pr.ci_state}", meta_st) }
             if pr.mergeable.len() > 0 { v.text("d_pr_merge", "Mergeable: ${pr.mergeable}", meta_st) }
         })
@@ -1132,7 +1203,7 @@ priv fn draw_pr_detail(
                 }
                 if d.body.len() > 0 {
                     v.text("d_pr_body_label", "Description", section_st)
-                    draw_description_card(mut v, "d_pr_body", d.body.clone(), p, m)
+                    draw_description_section(mut v, "d_pr_body", d.body.clone(), p, m)
                 }
                 if d.checks.len() > 0 {
                     v.text("d_pr_checks_label", "Checks (${d.checks.len()})", section_st)
@@ -1178,9 +1249,10 @@ priv fn draw_issue_detail(
     if ix_opt is .Some(ix) {
         let issue = s.issues[ix]
         let tone = state_color(p, issue.state, false)
+        let state_text = std.text.upper(std.text.trim(issue.state))
         v.row("issue_detail_head", ui.Box { w: .Fill, h: .Hug, gap: m.gap, align: .Center }, |mut v| {
             number_badge(mut v, "d_issue_num_badge", issue.number, p, m)
-            pill(mut v, "d_issue_state", issue.state, tone, p)
+            pill(mut v, "d_issue_state", state_text, tone, p)
             if issue.state_reason.len() > 0 { v.text("d_issue_reason", issue.state_reason, meta_st) }
         })
         v.text_box("d_issue_title", issue.title, .Fill, .Hug, title_st)
@@ -1210,7 +1282,7 @@ priv fn draw_issue_detail(
                 }
                 if d.body.len() > 0 {
                     v.text("d_issue_body_label", "Description", section_st)
-                    draw_description_card(mut v, "d_issue_body", d.body.clone(), p, m)
+                    draw_description_section(mut v, "d_issue_body", d.body.clone(), p, m)
                 }
                 if d.comments.len() > 0 {
                     v.text("d_issue_comments_label", "Comments (${d.comments.len()})", section_st)

@@ -381,7 +381,9 @@ priv fn cycle_focused_panel(mut s: State) {
 }
 
 priv fn move_selection_prs(mut s: State, delta: i64) -> StateAction {
-    let items = filtered_prs(s)
+    let ordered = order_prs_with_stacks(filtered_prs(s))
+    let items: Vec<blithub.model.PrItem> = []
+    for row in ordered { items.push(row.pr.clone()) }
     let n = items.len()
     if n == 0u64 { return StateAction.None }
     let cur: Option<i64> = match s.selected {
@@ -1316,6 +1318,124 @@ pub fn docked_panel_count(s: State) -> u64 {
     if s.show_prs && !s.popped_prs { n += 1u64 }
     if s.show_projects && !s.popped_projects { n += 1u64 }
     n
+}
+
+// ---------------------------------------------------------------------------
+// PR stack ordering
+// ---------------------------------------------------------------------------
+
+pub struct PrStackRow {
+    pub pr: blithub.model.PrItem
+    pub depth: u32
+}
+
+priv fn branch_name_eq(a: str, b: str) -> bool {
+    let ta = std.text.trim(a)
+    let tb = std.text.trim(b)
+    if ta.len() == 0u64 || tb.len() == 0u64 { return false }
+    ta == tb
+}
+
+pub fn order_prs_with_stacks(prs: Vec<blithub.model.PrItem>) -> Vec<PrStackRow> {
+    let n = prs.len()
+    let out: Vec<PrStackRow> = []
+    if n == 0u64 { return out }
+
+    // parent[i] points at the PR whose head branch matches prs[i].base_ref.
+    let parent: Vec<Option<u64>> = []
+    for i in 0..n {
+        let found: Option<u64> = .None
+        let base_ref = prs[i].base_ref.clone()
+        for j in 0..n {
+            if j == i { continue }
+            if branch_name_eq(prs[j].head_ref.clone(), base_ref.clone()) {
+                found = .Some(j)
+                break
+            }
+        }
+        parent.push(found)
+    }
+
+    // Break cycles by cutting the closing edge so neither depth nor ordering can loop.
+    for i in 0..n {
+        let cur = i
+        let seen: Vec<bool> = []
+        for _ in 0..n { seen.push(false) }
+        let guard = 0u64
+        while guard < n {
+            guard += 1u64
+            if seen[cur] { break }
+            seen[cur] = true
+            match parent[cur] {
+                .Some(p) => {
+                    if seen[p] {
+                        parent[cur] = .None
+                        break
+                    }
+                    cur = p
+                }
+                .None => break,
+            }
+        }
+    }
+
+    let depths: Vec<u32> = []
+    for i in 0..n {
+        let d = 0u64
+        let cur = i
+        while d < 2u64 {
+            match parent[cur] {
+                .Some(p) => {
+                    d += 1u64
+                    cur = p
+                }
+                .None => break,
+            }
+        }
+        depths.push(d.to_u32())
+    }
+
+    let placed: Vec<bool> = []
+    for _ in 0..n { placed.push(false) }
+    let stack: Vec<u64> = []
+    for _ in 0..n { stack.push(0) }
+
+    for i in 0..n {
+        if placed[i] { continue }
+        if parent[i] is .Some(_) { continue }
+        let sp = 0u64
+        stack[sp] = i
+        sp += 1u64
+        while sp > 0u64 {
+            sp -= 1u64
+            let node = stack[sp]
+            if placed[node] { continue }
+            placed[node] = true
+            out.push(PrStackRow { pr: prs[node].clone(), depth: depths[node] })
+            let j = n
+            while j > 0u64 {
+                j -= 1u64
+                if !placed[j] {
+                    match parent[j] {
+                        .Some(p) => {
+                            if p == node {
+                                stack[sp] = j
+                                sp += 1u64
+                            }
+                        }
+                        .None => {}
+                    }
+                }
+            }
+        }
+    }
+    for i in 0..n {
+        if !placed[i] {
+            placed[i] = true
+            out.push(PrStackRow { pr: prs[i].clone(), depth: 0u32 })
+        }
+    }
+    out
 }
 
 // ---------------------------------------------------------------------------

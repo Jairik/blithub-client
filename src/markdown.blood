@@ -924,9 +924,8 @@ priv fn draw_summary<Msg: Clone + Storable>(
     pal: blithub.theme.Palette,
 ) {
     let clean = flatten_spans(parse_inlines(text))
-    let bg = ui.Color.over_srgb(pal.surface, pal.accent, 0.10)
     let box_st = v.style(ui.Style {
-        bg: .Some(bg)
+        bg: .Some(blithub.theme.surface_alt(pal))
         border: .Some(pal.border)
         border_w: 1.0
         radius: 5.0
@@ -957,8 +956,12 @@ priv fn draw_quote<Msg: Clone + Storable>(
     text: str,
     pal: blithub.theme.Palette,
 ) {
-    let bg = ui.Color.over_srgb(pal.surface, pal.accent, 0.08)
-    let bg_st = v.style(ui.Style { bg: .Some(bg), radius: 6.0 })
+    let bg_st = v.style(ui.Style {
+        bg: .Some(blithub.theme.surface_alt(pal))
+        border: .Some(pal.border)
+        border_w: 1.0
+        radius: 6.0
+    })
     let bar_st = v.style(ui.Style { bg: .Some(pal.accent), radius: 2.0 })
     let lines = std.text.split(text, "\n")
     v.stack(key, ui.Box { w: .Fill, h: .Hug }, |mut v| {
@@ -1032,7 +1035,7 @@ priv fn draw_code_block<Msg: Clone + Storable>(
     let badge_label = if lang_trim.len() > 0u64 { lang_trim.clone() } else { "code" }
 
     let card_st = v.style(ui.Style {
-        bg: .Some(pal.surface_sunken)
+        bg: .Some(blithub.theme.surface_alt(pal))
         border: .Some(pal.border)
         border_w: 1.0
         radius: 6.0
@@ -1123,7 +1126,7 @@ priv fn draw_table<Msg: Clone + Storable>(
     if headers.len() == 0u64 { return }
     let alt_bg = ui.Color.over_srgb(pal.surface, pal.border, 0.18)
     v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 0.0 }, |mut v| {
-        draw_table_row(mut v, "r_hdr", headers.clone(), pal.surface_raised, true, pal)
+        draw_table_row(mut v, "r_hdr", headers.clone(), blithub.theme.surface_alt(pal), true, pal)
         for ri in 0..rows.len() {
             let row_bg = if ri % 2u64 == 0u64 { pal.surface } else { alt_bg }
             draw_table_row(mut v, "r_${ri}", rows[ri].clone(), row_bg, false, pal)

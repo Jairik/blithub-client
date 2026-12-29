@@ -1556,6 +1556,129 @@ test "headless Runner opens, pops out, and docks back windows" {
 // Issue sorting, independent popout detail, and markdown detail rendering
 // ---------------------------------------------------------------------------
 
+priv fn pr_stack_fixture(
+    number: u64,
+    title: str,
+    head_ref: str,
+    base_ref: str,
+    comments: u64,
+    updated_at: str,
+) -> blithub.model.PrItem {
+    blithub.model.PrItem {
+        number
+        title: title.clone()
+        state: "OPEN"
+        is_draft: false
+        url: "https://example.com/acme/widgets/pull/${number}"
+        author: "alice"
+        updated_at: updated_at.clone()
+        head_ref: head_ref.clone()
+        base_ref: base_ref.clone()
+        mergeable: "MERGEABLE"
+        ci_state: "SUCCESS"
+        additions: 5u64
+        deletions: 2u64
+        changed_files: 1u64
+        comment_count: comments
+        review_requests: []
+        labels: []
+    }
+}
+
+test "PR stack ordering groups chains under parents, caps depth, and breaks cycles" {
+    let prs: Vec<blithub.model.PrItem> = []
+    // Child appears before its parent in the input list.
+    prs.push(pr_stack_fixture(2u64, "Child", "feat-child", "feat-root", 1u64, "2026-12-28T00:00:00Z"))
+    prs.push(pr_stack_fixture(1u64, "Root", "feat-root", "main", 0u64, "2026-12-28T00:00:00Z"))
+    prs.push(pr_stack_fixture(3u64, "Grandchild", "feat-grand", "feat-child", 2u64, "2026-12-27T00:00:00Z"))
+    prs.push(pr_stack_fixture(4u64, "Other root", "topic", "main", 0u64, "2026-12-26T00:00:00Z"))
+    prs.push(pr_stack_fixture(5u64, "Great-grandchild", "feat-great", "feat-grand", 3u64, "2026-12-25T00:00:00Z"))
+
+    let ordered = blithub.state.order_prs_with_stacks(prs)
+    assert ordered.len() == 5u64
+    assert ordered[0u64].pr.number == 1u64 && ordered[0u64].depth == 0u32
+    assert ordered[1u64].pr.number == 2u64 && ordered[1u64].depth == 1u32
+    assert ordered[2u64].pr.number == 3u64 && ordered[2u64].depth == 2u32
+    assert ordered[3u64].pr.number == 5u64 && ordered[3u64].depth == 2u32
+    assert ordered[4u64].pr.number == 4u64 && ordered[4u64].depth == 0u32
+
+    // Circular base/head refs must not loop and must still terminate with all rows.
+    let cyc: Vec<blithub.model.PrItem> = []
+    cyc.push(pr_stack_fixture(10u64, "A", "branch-a", "branch-b", 0u64, "2026-12-28"))
+    cyc.push(pr_stack_fixture(11u64, "B", "branch-b", "branch-a", 0u64, "2026-12-28"))
+    cyc.push(pr_stack_fixture(12u64, "Self", "loop", "loop", 0u64, "2026-12-28"))
+    let cyc_ordered = blithub.state.order_prs_with_stacks(cyc)
+    assert cyc_ordered.len() == 3u64
+    let seen_a = false
+    let seen_b = false
+    let seen_self = false
+    for row in cyc_ordered {
+        assert row.depth <= 2u32
+        if row.pr.number == 10u64 { seen_a = true }
+        if row.pr.number == 11u64 { seen_b = true }
+        if row.pr.number == 12u64 {
+            seen_self = true
+            assert row.depth == 0u32
+        }
+    }
+    assert seen_a && seen_b && seen_self
+}
+
+test "metadata formatting helpers produce short dates and hide zero comments" {
+    assert blithub.model.format_short_date("2026-12-28T00:00:00Z") == "Dec 28"
+    assert blithub.model.format_short_date("2026-01-05") == "Jan 5"
+    assert blithub.model.format_short_date("2025-12-01T12:34:56Z") == "Dec 1"
+    assert blithub.model.format_short_date("") == ""
+    assert blithub.model.format_short_date("not-a-date") == ""
+    assert blithub.model.format_short_date("2026-13-01") == ""
+    assert blithub.model.format_short_date("2026-02-00") == ""
+
+    assert blithub.model.format_comment_meta(0u64) == ""
+    assert blithub.model.format_comment_meta(1u64) == "1 cmt"
+    assert blithub.model.format_comment_meta(2u64) == "2 cmts"
+    assert blithub.model.format_comment_meta(12u64) == "12 cmts"
+}
+
+test "stacked PR rows, flat status dots, hairline lists, and seamless markdown detail render headless" {
+    let s = sample_state()
+    s.pr_state = .All
+    s.prs.push(pr_stack_fixture(20u64, "Refactor remove old paths", "jj/refactor-remove", "main", 3u64, "2026-12-28T00:00:00Z"))
+    s.prs.push(pr_stack_fixture(21u64, "Refactor simplify helpers", "jj/refactor-sim", "jj/refactor-remove", 0u64, "2026-12-27T00:00:00Z"))
+    s.prs.push(pr_stack_fixture(22u64, "Refactor cleanup", "jj/refactor-clean", "jj/refactor-sim", 1u64, "2026-12-26T00:00:00Z"))
+    s.selected = .Pr { number: 20u64 }
+    s.pr_detail = .Some(blithub.model.PrDetail {
+        number: 20u64
+        body: "# Summary\n\nFlows on the detail surface with **bold** text and `code`.\n\n```diff\n-old\n+new\n```\n\n| Area | Result |\n| --- | --- |\n| Layout | Hairlines |\n\n> Subtle quote container\n"
+        merge_state_status: "CLEAN"
+        review_decision: "APPROVED"
+        assignees: []
+        checks: []
+        comments: [
+            blithub.model.CommentItem { author: "bob", body: "Nice cleanup", created_at: "2026-12-28" }
+            blithub.model.CommentItem { author: "carol", body: "Looks good", created_at: "2026-12-28" }
+        ]
+        loaded: true
+    })
+    assert headless_main_nodes(s) > 0u64
+    assert headless_window_nodes(.Prs, s, 1400.0, 900.0) > 0u64
+    assert headless_window_nodes(.Issues, s, 1400.0, 900.0) > 0u64
+    assert headless_window_nodes(.Detail, s, 1400.0, 900.0) > 0u64
+
+    let si = sample_state()
+    si.issue_state = .All
+    si.selected = .Issue { number: 12u64 }
+    si.issue_detail = .Some(blithub.model.IssueDetail {
+        number: 12u64
+        body: "## Steps\n\n1. Open repo\n2. Click refresh\n\n```text\nlog output\n```\n"
+        milestone: "v1"
+        comments: [blithub.model.CommentItem { author: "carol", body: "Still reproducing", created_at: "2026-12-28" }]
+        loaded: true
+    })
+    assert headless_main_nodes(si) > 0u64
+    assert headless_window_nodes(.Issues, si, 1400.0, 900.0) > 0u64
+    assert headless_window_nodes(.Detail, si, 1400.0, 900.0) > 0u64
+}
+
 priv fn issue_sort_fixture(
     number: u64,
     title: str,
