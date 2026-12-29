@@ -28,9 +28,11 @@ priv fn usage_text() -> str {
     out.push("Options:\n")
     out.push("  -R, --repo <owner/repo>   Repository to show (default: detect from current git repo)\n")
     out.push("  -d, --dir <path>          Working directory for the project (expands ~; remembers last used)\n")
-    out.push("  -t, --theme <slug>        Theme (12 built-in): obsidian-mint, midnight-tokyo, nord-frost,\n")
+    out.push("  -t, --theme <slug>        Theme (24 built-in): obsidian-mint, midnight-tokyo, nord-frost,\n")
     out.push("                            gruvbox-warm, github-light, solarized-light, catppuccin-mocha,\n")
-    out.push("                            dracula, rose-pine, one-dark-pro, kanagawa-wave, catppuccin-latte\n")
+    out.push("                            dracula, rose-pine, one-dark-pro, kanagawa-wave, catppuccin-latte,\n")
+    out.push("                            linear, whirl, forest, ghostty-dark, everforest, ayu-mirage,\n")
+    out.push("                            monokai-pro, vesper, synthwave-84, poimandres, solarized-dark, cyberpunk-noir\n")
     out.push("  -p, --poll <seconds>      Poll interval in seconds (0 disables polling; clamped to 10..3600)\n")
     out.push("  -w, --window <view>       Open a panel popped out: issues | prs | projects | detail\n")
     out.push("      --smoke-fetch         Fetch the dashboard once via gh, print a summary line, and exit\n")
@@ -187,6 +189,10 @@ pub fn shell(s: blithub.state.State, mut sh: ui.app.Shell<blithub.state.WinId, b
     sh.on_close(.Quit)
     sh.every("drain", std.time.millis(100), .DrainEvents)
     sh.every("tick", std.time.seconds(1), .Tick)
+    let eff_poll = blithub.model.effective_poll_secs(s.poll_cfg, s.rate_limit)
+    if s.poll_cfg.enabled && !s.loading_dashboard && eff_poll > 0u64 {
+        sh.every("poll_ring_tick", std.time.millis(250), .PollTick(250u64))
+    }
 
     if s.popped_issues {
         sh.window_with(.Issues, "BLithub — Issues", ui.app.WindowSpec {

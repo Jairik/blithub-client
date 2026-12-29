@@ -7,8 +7,14 @@ A native GitHub browser/desktop client written in 100% [Blood](https://github.co
 ## Features
 
 - Side-by-side **Issues**, **Pull Requests**, and **Projects** panels with draggable split dividers and persisted layout.
+- Responsive **top bar** with a full-width search row, an auto-loading `owner/repo` field (press Enter to load, no Load button), compact `×` clear action, and aligned 28pt controls.
+- Rich **Issue rows** with state pills, authors, comments, assignees, and colored label pills (up to 5 + `+N`).
+- Rich **PR rows** with draft/CI badges, merge target (`head → base`), green/red `+additions/-deletions` stats, and label pills.
+- **Vertical Kanban Projects view** grouped by stage (Backlog, Todo, Ready, In Progress, In Review, Blocked, Done, custom stages, No Status) with collapsible stage headers and item cards.
+- **Animated refresh ring**: a circular progress indicator in the toolbar spins while loading and fills as the next poll approaches.
+- **Quota runway**: status bar bar + `remaining/limit` + compact ETA (`~20h safe` or `!50m to limit`), plus a full Quota Runway card in Poll Settings with cost/poll and backoff multiplier details.
 - Native **multi-window** support: pop any panel or the detail view into its own OS window and dock it back from the window close button or the Dock Back control.
-- **12 themes** in a 2-column picker (Obsidian Mint, Midnight Tokyo, Nord Frost, Gruvbox Warm, GitHub Light, Solarized Light, Catppuccin Mocha, Dracula, Rose Pine, One Dark Pro, Kanagawa Wave, Catppuccin Latte) with a **Compact / Comfortable density** toggle.
+- **24 themes** in a scrollable 2-column picker (Obsidian Mint, Midnight Tokyo, Nord Frost, Gruvbox Warm, GitHub Light, Solarized Light, Catppuccin Mocha, Dracula, Rose Pine, One Dark Pro, Kanagawa Wave, Catppuccin Latte, Linear, Whirl, Forest, Ghostty Dark, Everforest Dark, Ayu Mirage, Monokai Pro, Vesper, Synthwave 84, Poimandres, Solarized Dark, Cyberpunk Noir) with color swatches, active checkmark, and a **Compact / Comfortable density** toggle.
 - **Project Picker** with recent projects, directory browsing, `[git]` repo badges, and a remembered last-used workspace directory (`--dir` overrides it on launch).
 - Configurable polling presets (Off, 15s, 30s, 60s, 2m, 5m, custom) with focus-aware pausing and **adaptive GraphQL rate-limit backoff** (2x under 20% remaining, 4x under 10%, paused under 5%), plus a live quota HUD.
 - Background `gh` worker with non-blocking dashboard, PR/issue detail, and project item fetches.
@@ -55,7 +61,7 @@ On macOS use `Cmd`; on Linux `Cmd` maps to `Ctrl`. Press `Cmd/Ctrl+/` (or the to
 | `Cmd/Ctrl+Shift+1` / `2` / `3` | Pop out or dock Issues / Pull Requests / Projects |
 | `Cmd/Ctrl+Shift+4` | Pop out or dock the Detail panel |
 | `Cmd/Ctrl+T` | Cycle to the next theme |
-| `Cmd/Ctrl+Shift+T` | Open the theme picker (all 12 themes) |
+| `Cmd/Ctrl+Shift+T` | Open the theme picker (all 24 themes) |
 | `Cmd/Ctrl+P` | Open poll settings |
 | `Cmd/Ctrl+D` | Toggle Compact / Comfortable density |
 | `Cmd/Ctrl+B` | Open selected PR, issue, or project item in the browser |
@@ -67,7 +73,7 @@ On macOS use `Cmd`; on Linux `Cmd` maps to `Ctrl`. Press `Cmd/Ctrl+/` (or the to
 | --- | --- |
 | `-R, --repo <owner/repo>` | Repository to show. Defaults to the repository detected from the current directory via `gh repo view`. |
 | `-d, --dir <path>` | Working directory for the project (`~` expanded). Saves as the last-used workspace and adds it to recent projects. |
-| `-t, --theme <slug>` | Starting theme: `obsidian-mint`, `midnight-tokyo`, `nord-frost`, `gruvbox-warm`, `github-light`, `solarized-light`, `catppuccin-mocha`, `dracula`, `rose-pine`, `one-dark-pro`, `kanagawa-wave`, `catppuccin-latte`. |
+| `-t, --theme <slug>` | Starting theme (24 built-in): `obsidian-mint`, `midnight-tokyo`, `nord-frost`, `gruvbox-warm`, `github-light`, `solarized-light`, `catppuccin-mocha`, `dracula`, `rose-pine`, `one-dark-pro`, `kanagawa-wave`, `catppuccin-latte`, `linear`, `whirl`, `forest`, `ghostty-dark`, `everforest`, `ayu-mirage`, `monokai-pro`, `vesper`, `synthwave-84`, `poimandres`, `solarized-dark`, `cyberpunk-noir`. |
 | `-p, --poll <seconds>` | Poll interval in seconds; `0` disables polling; values are clamped to `10..3600`. |
 | `-w, --window <view>` | Start with a view popped out: `issues`, `prs`, `projects`, or `detail`. |
 | `--smoke-fetch` | Fetch the dashboard once via `gh api graphql`, print the summary line, and exit (`0` ok / `1` error). |

@@ -76,6 +76,8 @@ pub enum Msg {
     TogglePauseUnfocused
     ToggleAdaptiveBackoff
     OpenExternalUrl { url: str }
+    PollTick(u64)
+    ToggleProjectStage(str)
 }
 
 pub struct State {
@@ -121,6 +123,8 @@ pub struct State {
     pub last_error: str = ""
     pub warning: str = ""
     pub seconds_until_poll: u64 = 30
+    pub poll_elapsed_ms: u64 = 0
+    pub collapsed_stages: Vec<str> = []
     pub active_modal: ActiveModal = .None
     pub window_focused: bool = true
     pub config_path: str = ""
@@ -266,6 +270,8 @@ pub fn init_state(cfg: blithub.model.AppConfig, cli: blithub.config.CliArgs, con
         last_error: ""
         warning: ""
         seconds_until_poll
+        poll_elapsed_ms: 0u64
+        collapsed_stages: []
         active_modal
         window_focused: true
         config_path: config_path.clone()
@@ -495,6 +501,7 @@ pub fn apply_msg(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> StateAc
             let eff = blithub.model.effective_poll_secs(s.poll_cfg, s.rate_limit)
             if eff == 0u64 {
                 s.seconds_until_poll = 0u64
+                s.poll_elapsed_ms = 0u64
                 StateAction.None
             } else if !s.window_focused && s.poll_cfg.pause_when_unfocused {
                 StateAction.None
@@ -503,13 +510,44 @@ pub fn apply_msg(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> StateAc
                 StateAction.None
             } else {
                 s.seconds_until_poll = eff
+                s.poll_elapsed_ms = 0u64
                 s.loading_dashboard = true
                 StateAction.RefreshDashboard
             }
         }
+        .PollTick(dt_ms) => {
+            let eff = blithub.model.effective_poll_secs(s.poll_cfg, s.rate_limit)
+            if eff == 0u64 {
+                s.poll_elapsed_ms = 0u64
+            } else {
+                let max_ms = eff * 1000u64
+                let next = s.poll_elapsed_ms + dt_ms
+                s.poll_elapsed_ms = if next > max_ms { max_ms } else { next }
+            }
+            StateAction.None
+        }
+        .ToggleProjectStage(stage) => {
+            let key = normalize_stage(stage)
+            let next: Vec<str> = []
+            let found = false
+            let i = 0u64
+            while i < s.collapsed_stages.len() {
+                let cur = s.collapsed_stages[i]
+                if cur == key {
+                    found = true
+                } else {
+                    next.push(cur.clone())
+                }
+                i += 1u64
+            }
+            if !found { next.push(key) }
+            s.collapsed_stages = next
+            StateAction.None
+        }
         .RefreshNow => {
             let eff = blithub.model.effective_poll_secs(s.poll_cfg, s.rate_limit)
             s.seconds_until_poll = eff
+            s.poll_elapsed_ms = 0u64
             s.loading_dashboard = true
             s.last_error = ""
             StateAction.RefreshDashboard
@@ -536,6 +574,7 @@ pub fn apply_msg(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> StateAc
                     s.issue_detail = .None
                     s.project_items.clear()
                     s.seconds_until_poll = blithub.model.effective_poll_secs(s.poll_cfg, s.rate_limit)
+                    s.poll_elapsed_ms = 0u64
                     StateAction.RefreshDashboard
                 }
                 .None => {
@@ -570,6 +609,7 @@ pub fn apply_msg(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> StateAc
                     }
                     s.poll_custom_input.set("${clamped}")
                     s.seconds_until_poll = blithub.model.effective_poll_secs(s.poll_cfg, s.rate_limit)
+                    s.poll_elapsed_ms = 0u64
                     StateAction.SyncPollConfig
                 }
                 .None => {
@@ -815,6 +855,7 @@ pub fn apply_msg(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> StateAc
             }
             s.poll_custom_input.set("${s.poll_cfg.interval_secs}")
             s.seconds_until_poll = blithub.model.effective_poll_secs(s.poll_cfg, s.rate_limit)
+            s.poll_elapsed_ms = 0u64
             StateAction.SyncPollConfig
         }
         .TogglePauseUnfocused => {
@@ -824,6 +865,7 @@ pub fn apply_msg(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> StateAc
         .ToggleAdaptiveBackoff => {
             s.poll_cfg.adaptive_backoff = !s.poll_cfg.adaptive_backoff
             s.seconds_until_poll = blithub.model.effective_poll_secs(s.poll_cfg, s.rate_limit)
+            s.poll_elapsed_ms = 0u64
             StateAction.SyncPollConfig
         }
         .OpenExternalUrl { url } => {
@@ -858,6 +900,7 @@ pub fn apply_dashboard(mut s: State, move payload: blithub.model.DashboardPayloa
     s.loading_dashboard = false
     s.last_error = ""
     s.seconds_until_poll = blithub.model.effective_poll_secs(s.poll_cfg, s.rate_limit)
+    s.poll_elapsed_ms = 0u64
 }
 
 priv fn pr_state_matches(pr: blithub.model.PrItem, filter: blithub.model.StateFilter) -> bool {
@@ -941,4 +984,114 @@ pub fn docked_panel_count(s: State) -> u64 {
     if s.show_prs && !s.popped_prs { n += 1u64 }
     if s.show_projects && !s.popped_projects { n += 1u64 }
     n
+}
+
+// ---------------------------------------------------------------------------
+// Vertical Kanban project stages
+// ---------------------------------------------------------------------------
+
+pub struct KanbanStage {
+    pub name: str
+    pub items: Vec<blithub.model.ProjectItem>
+}
+
+pub fn normalize_stage(status: str) -> str {
+    let t = std.text.trim(status)
+    if t.len() == 0u64 { return "No Status" }
+    let l = std.text.lower(t)
+    if l == "backlog" { "Backlog" }
+    else if l == "todo" || l == "to do" { "Todo" }
+    else if l == "ready" { "Ready" }
+    else if l == "in progress" { "In Progress" }
+    else if l == "in review" || l == "review" { "In Review" }
+    else if l == "blocked" { "Blocked" }
+    else if l == "done" || l == "completed" { "Done" }
+    else if l == "no status" { "No Status" }
+    else { t.clone() }
+}
+
+pub fn stage_rank(stage: str) -> u64 {
+    let l = std.text.lower(std.text.trim(stage))
+    if l == "backlog" { 0u64 }
+    else if l == "todo" || l == "to do" { 1u64 }
+    else if l == "ready" { 2u64 }
+    else if l == "in progress" { 3u64 }
+    else if l == "in review" || l == "review" { 4u64 }
+    else if l == "blocked" { 5u64 }
+    else if l == "done" || l == "completed" { 6u64 }
+    else if l == "no status" { 9u64 }
+    else { 7u64 }
+}
+
+pub fn stage_is_collapsed(s: State, stage: str) -> bool {
+    let key = normalize_stage(stage)
+    let i = 0u64
+    while i < s.collapsed_stages.len() {
+        if s.collapsed_stages[i] == key { return true }
+        i += 1u64
+    }
+    false
+}
+
+pub fn group_project_items_by_stage(items: Vec<blithub.model.ProjectItem>) -> Vec<KanbanStage> {
+    let groups: Vec<KanbanStage> = []
+    for item in items {
+        let name = normalize_stage(item.status)
+        let found = false
+        let gi = 0u64
+        let i = 0u64
+        while i < groups.len() {
+            if groups[i].name == name {
+                gi = i
+                found = true
+                break
+            }
+            i += 1u64
+        }
+        if found {
+            groups[gi].items.push(item.clone())
+        } else {
+            let its: Vec<blithub.model.ProjectItem> = []
+            its.push(item.clone())
+            groups.push(KanbanStage { name, items: its })
+        }
+    }
+    let out: Vec<KanbanStage> = []
+    for rank in 0..=6u64 {
+        let gi = 0u64
+        while gi < groups.len() {
+            if stage_rank(groups[gi].name) == rank {
+                out.push(KanbanStage {
+                    name: groups[gi].name.clone()
+                    items: groups[gi].items.clone()
+                })
+            }
+            gi += 1u64
+        }
+    }
+    let gi = 0u64
+    while gi < groups.len() {
+        if stage_rank(groups[gi].name) == 7u64 {
+            out.push(KanbanStage {
+                name: groups[gi].name.clone()
+                items: groups[gi].items.clone()
+            })
+        }
+        gi += 1u64
+    }
+    let gi2 = 0u64
+    while gi2 < groups.len() {
+        if stage_rank(groups[gi2].name) == 9u64 {
+            out.push(KanbanStage {
+                name: groups[gi2].name.clone()
+                items: groups[gi2].items.clone()
+            })
+        }
+        gi2 += 1u64
+    }
+    out
+}
+
+pub fn filtered_project_stages(s: State) -> Vec<KanbanStage> {
+    group_project_items_by_stage(filtered_project_items(s))
 }

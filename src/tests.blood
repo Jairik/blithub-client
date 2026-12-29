@@ -203,6 +203,43 @@ priv fn headless_main_nodes(s: blithub.state.State) -> u64 {
     w.node_count()
 }
 
+priv fn headless_main_nodes_at(s: blithub.state.State, width: f32, height: f32) -> u64 {
+    let app = MainDrawApp { state: s.clone() }
+    let w = ui.Scene.open<blithub.state.Msg>(4096u64, width, height)
+    let sh = ui.FakeShell {}
+    let kind = w.step_with(app, mut sh, ui.OutlineText {}, main_draw_app)
+    if kind is ui.engine.FrameKind.Idle { return 0u64 }
+    w.node_count()
+}
+
+priv fn headless_window_nodes(wid: blithub.state.WinId, s: blithub.state.State, width: f32, height: f32) -> u64 {
+    let app = MainDrawApp { state: s.clone() }
+    let w = ui.Scene.open<blithub.state.Msg>(4096u64, width, height)
+    let sh = ui.FakeShell {}
+    let kind = w.step_with(app, mut sh, ui.OutlineText {}, |app, mut v| {
+        blithub.ui_panels.draw_window(wid, app.state, mut v)
+    })
+    if kind is ui.engine.FrameKind.Idle { return 0u64 }
+    w.node_count()
+}
+
+priv fn project_item_fixture(id: str, number: u64, title: str, status: str, item_type: str) -> blithub.model.ProjectItem {
+    blithub.model.ProjectItem {
+        id: id.clone()
+        item_type: item_type.clone()
+        title: title.clone()
+        state: "OPEN"
+        number
+        repo: "acme/widgets"
+        url: "https://example.com/acme/widgets/issues/${number}"
+        status: status.clone()
+        fields: [
+            blithub.model.ProjectFieldVal { field_name: "Status", value: status.clone() }
+            blithub.model.ProjectFieldVal { field_name: "Sprint", value: "3" }
+        ]
+    }
+}
+
 priv fn declared_window_count(s: blithub.state.State) -> u64 {
     let sh = ui.app.Shell.new<blithub.state.WinId, blithub.state.Msg>()
     blithub.shell(s, mut sh)
@@ -1176,6 +1213,226 @@ test "workspace dir helpers, cli --dir, and old config defaults" {
         std.json.Bad { .. } => false,
     }
     assert old_ok
+}
+
+// ---------------------------------------------------------------------------
+// UI overhaul regression tests
+// ---------------------------------------------------------------------------
+
+test "vertical Kanban stage grouping, ordering, and collapse toggle" {
+    assert blithub.state.normalize_stage("") == "No Status"
+    assert blithub.state.normalize_stage("  To Do ") == "Todo"
+    assert blithub.state.normalize_stage("Review") == "In Review"
+    assert blithub.state.normalize_stage("completed") == "Done"
+    assert blithub.state.normalize_stage("Icebox") == "Icebox"
+    assert blithub.state.stage_rank("Backlog") == 0u64
+    assert blithub.state.stage_rank("Todo") == 1u64
+    assert blithub.state.stage_rank("Ready") == 2u64
+    assert blithub.state.stage_rank("In Progress") == 3u64
+    assert blithub.state.stage_rank("Review") == 4u64
+    assert blithub.state.stage_rank("Blocked") == 5u64
+    assert blithub.state.stage_rank("Completed") == 6u64
+    assert blithub.state.stage_rank("Icebox") == 7u64
+    assert blithub.state.stage_rank("No Status") == 9u64
+
+    let s = sample_state()
+    let items: Vec<blithub.model.ProjectItem> = []
+    s.project_items = items
+    s.project_items.push(project_item_fixture("P1", 10u64, "Review one", "In Review", "PullRequest"))
+    s.project_items.push(project_item_fixture("P2", 11u64, "Custom first", "Icebox", "Issue"))
+    s.project_items.push(project_item_fixture("P3", 12u64, "Done one", "Done", "Issue"))
+    s.project_items.push(project_item_fixture("P4", 13u64, "No status A", "", "Issue"))
+    s.project_items.push(project_item_fixture("P5", 14u64, "To do A", "To Do", "Issue"))
+    s.project_items.push(project_item_fixture("P6", 15u64, "Backlog one", "Backlog", "Issue"))
+    s.project_items.push(project_item_fixture("P7", 16u64, "Completed one", "Completed", "Issue"))
+    s.project_items.push(project_item_fixture("P8", 17u64, "Review two", "Review", "Issue"))
+    s.project_items.push(project_item_fixture("P9", 18u64, "Custom second", "Waiting", "Issue"))
+    s.project_items.push(project_item_fixture("P10", 19u64, "In progress one", "In Progress", "Issue"))
+    s.project_items.push(project_item_fixture("P11", 20u64, "No status B", "No Status", "Issue"))
+    s.project_items.push(project_item_fixture("P12", 21u64, "Ready one", "Ready", "Issue"))
+    s.project_items.push(project_item_fixture("P13", 22u64, "Blocked one", "Blocked", "Issue"))
+    s.project_items.push(project_item_fixture("P14", 23u64, "Todo B", "Todo", "Issue"))
+    s.project_items.push(project_item_fixture("P15", 24u64, "Custom third", "Icebox", "Issue"))
+
+    let stages = blithub.state.filtered_project_stages(s)
+    assert stages.len() == 10u64
+    assert stages[0u64].name == "Backlog" && stages[0u64].items.len() == 1u64
+    assert stages[1u64].name == "Todo" && stages[1u64].items.len() == 2u64
+    assert stages[1u64].items[0u64].number == 14u64
+    assert stages[1u64].items[1u64].number == 23u64
+    assert stages[2u64].name == "Ready"
+    assert stages[3u64].name == "In Progress"
+    assert stages[4u64].name == "In Review" && stages[4u64].items.len() == 2u64
+    assert stages[4u64].items[0u64].number == 10u64
+    assert stages[4u64].items[1u64].number == 17u64
+    assert stages[5u64].name == "Blocked"
+    assert stages[6u64].name == "Done" && stages[6u64].items.len() == 2u64
+    assert stages[6u64].items[0u64].number == 12u64
+    assert stages[6u64].items[1u64].number == 16u64
+    assert stages[7u64].name == "Icebox" && stages[7u64].items.len() == 2u64
+    assert stages[7u64].items[0u64].number == 11u64
+    assert stages[7u64].items[1u64].number == 24u64
+    assert stages[8u64].name == "Waiting"
+    assert stages[9u64].name == "No Status" && stages[9u64].items.len() == 2u64
+    assert stages[9u64].items[0u64].number == 13u64
+    assert stages[9u64].items[1u64].number == 20u64
+
+    // Search filtering applies before grouping.
+    s.search_input.set("custom")
+    let filtered = blithub.state.filtered_project_stages(s)
+    assert filtered.len() == 2u64
+    assert filtered[0u64].name == "Icebox" && filtered[0u64].items.len() == 2u64
+    assert filtered[1u64].name == "Waiting" && filtered[1u64].items.len() == 1u64
+    s.search_input.set("")
+
+    assert !blithub.state.stage_is_collapsed(s, "In Progress")
+    let a_toggle = dispatch(mut s, .ToggleProjectStage("In Progress"))
+    assert a_toggle is .None
+    assert blithub.state.stage_is_collapsed(s, "In Progress")
+    assert s.collapsed_stages.len() == 1u64
+    let a_toggle2 = dispatch(mut s, .ToggleProjectStage("To Do"))
+    assert a_toggle2 is .None
+    assert s.collapsed_stages.len() == 2u64
+    assert blithub.state.stage_is_collapsed(s, "Todo")
+    let a_toggle3 = dispatch(mut s, .ToggleProjectStage("in progress"))
+    assert a_toggle3 is .None
+    assert !blithub.state.stage_is_collapsed(s, "In Progress")
+    assert s.collapsed_stages.len() == 1u64
+    let a_toggle4 = dispatch(mut s, .ToggleProjectStage("Todo"))
+    assert a_toggle4 is .None
+    assert s.collapsed_stages.len() == 0u64
+}
+
+test "PollTick accumulates ring progress and resets on refresh or dashboard apply" {
+    let s = sample_state()
+    assert s.poll_elapsed_ms == 0u64
+    let eff = blithub.model.effective_poll_secs(s.poll_cfg, s.rate_limit)
+    assert eff == 30u64
+
+    let t1 = dispatch(mut s, .PollTick(500u64))
+    assert t1 is .None
+    assert s.poll_elapsed_ms == 500u64
+    let _ = dispatch(mut s, .PollTick(250u64))
+    assert s.poll_elapsed_ms == 750u64
+    let _ = dispatch(mut s, .PollTick(999999u64))
+    assert s.poll_elapsed_ms == 30000u64
+
+    let a_ref = dispatch(mut s, .RefreshNow)
+    assert a_ref is .RefreshDashboard
+    assert s.poll_elapsed_ms == 0u64
+
+    let _ = dispatch(mut s, .PollTick(1250u64))
+    assert s.poll_elapsed_ms == 1250u64
+    let payload = blithub.model.DashboardPayload {
+        repo: blithub.model.RepoRef { owner: "acme", name: "widgets" }
+        prs: []
+        issues: []
+        projects: []
+        project_items: []
+        rate_limit: blithub.model.RateLimitInfo {
+            limit: 5000u64
+            remaining: 4900u64
+            used: 100u64
+            cost: 2u64
+            known: true
+        }
+    }
+    blithub.state.apply_dashboard(mut s, move payload)
+    assert s.poll_elapsed_ms == 0u64
+
+    let _ = dispatch(mut s, .PollTick(900u64))
+    assert s.poll_elapsed_ms == 900u64
+    let _ = dispatch(mut s, .SetPollPreset { preset: .Off })
+    assert s.poll_elapsed_ms == 0u64
+    let _ = dispatch(mut s, .PollTick(1000u64))
+    assert s.poll_elapsed_ms == 0u64
+}
+
+test "UI overhaul rows, responsive toolbar, refresh ring, quota runway, and 24-theme picker render headless" {
+    assert blithub.ui_panels.truncate_str("short", 10u64) == "short"
+    assert blithub.ui_panels.truncate_str("abcdef", 4u64) == "abc…"
+
+    // Rich issue rows: label pills add rendered nodes, including +N overflow labels.
+    let issue_plain = sample_state()
+    issue_plain.issues[0u64].labels = []
+    let issue_many = sample_state()
+    issue_many.issues[0u64].labels = [
+        blithub.model.Label { name: "bug", color: "#ff5555" }
+        blithub.model.Label { name: "priority:high", color: "#ffaa00" }
+        blithub.model.Label { name: "backend", color: "#00aaff" }
+        blithub.model.Label { name: "regression", color: "#aa55ff" }
+        blithub.model.Label { name: "customer", color: "#55ff55" }
+        blithub.model.Label { name: "triage", color: "#222222" }
+        blithub.model.Label { name: "long-label-name", color: "#dddddd" }
+    ]
+    let issue_plain_nodes = headless_main_nodes(issue_plain)
+    let issue_many_nodes = headless_main_nodes(issue_many)
+    assert issue_many_nodes > issue_plain_nodes
+
+    // PR rows show branch merge target, +add/-del stats, and labels.
+    let pr_long = sample_state()
+    pr_long.prs[0u64].head_ref = "feature/very-long-branch-name-that-should-truncate"
+    pr_long.prs[0u64].base_ref = "release/next"
+    pr_long.prs[0u64].additions = 142u64
+    pr_long.prs[0u64].deletions = 38u64
+    assert headless_main_nodes(pr_long) > 0u64
+
+    // Vertical Kanban board: collapsing all stages hides item cards.
+    let kanban_open = sample_state()
+    let kanban_open_nodes = headless_main_nodes(kanban_open)
+    let kanban_collapsed = sample_state()
+    kanban_collapsed.collapsed_stages = ["Todo", "In Progress"]
+    let kanban_collapsed_nodes = headless_main_nodes(kanban_collapsed)
+    assert kanban_open_nodes > kanban_collapsed_nodes
+
+    // Toolbar search clear button and Refresh ring states (loading spinner, active fill, paused).
+    let s_search = sample_state()
+    s_search.search_input.set("login")
+    assert headless_main_nodes(s_search) > 0u64
+
+    let s_loading = sample_state()
+    s_loading.loading_dashboard = true
+    assert headless_main_nodes(s_loading) > 0u64
+
+    let s_progress = sample_state()
+    s_progress.poll_elapsed_ms = 15000u64
+    assert headless_main_nodes(s_progress) > 0u64
+
+    let s_paused = sample_state()
+    s_paused.poll_cfg.enabled = false
+    assert headless_main_nodes(s_paused) > 0u64
+
+    let s_low_quota = sample_state()
+    s_low_quota.rate_limit = rl_with(100u64)
+    s_low_quota.rate_limit.cost = 2u64
+    assert headless_main_nodes(s_low_quota) > 0u64
+
+    let s_unknown_quota = sample_state()
+    s_unknown_quota.rate_limit = blithub.model.RateLimitInfo { known: false }
+    assert headless_main_nodes(s_unknown_quota) > 0u64
+
+    // Quota runway modal and 24-theme picker modal fit at narrow window sizes.
+    let s_poll_modal = sample_state()
+    s_poll_modal.active_modal = .PollSettings
+    assert headless_main_nodes_at(s_poll_modal, 760.0, 540.0) > 0u64
+
+    let themes = blithub.theme.all_themes()
+    assert themes.len() == 24u64
+    for i in 0..themes.len() {
+        let st = sample_state()
+        st.active_modal = .ThemePicker
+        st.theme = themes[i]
+        assert headless_main_nodes_at(st, 760.0, 540.0) > 0u64
+    }
+
+    // Narrow window renders all main/standalone views without panicking.
+    let s_narrow = sample_state()
+    s_narrow.selected = .Pr { number: 7u64 }
+    assert headless_main_nodes_at(s_narrow, 860.0, 520.0) > 0u64
+    assert headless_window_nodes(.Issues, sample_state(), 420.0, 480.0) > 0u64
+    assert headless_window_nodes(.Prs, sample_state(), 420.0, 480.0) > 0u64
+    assert headless_window_nodes(.Projects, sample_state(), 420.0, 480.0) > 0u64
+    assert headless_window_nodes(.Detail, s_narrow, 420.0, 480.0) > 0u64
 }
 
 test "headless Runner opens, pops out, and docks back windows" {
