@@ -4,6 +4,8 @@
 
 A native GitHub browser/desktop client written in 100% [Blood](https://github.com/anomalyco/blood) using `pkg/ui` and the GitHub CLI (`gh`) GraphQL API.
 
+![BLithub-Client screenshot](assets/screenshot.png)
+
 ## Features
 
 - Side-by-side **Issues**, **Pull Requests**, and **Projects** panels with draggable split dividers and persisted layout.
@@ -50,12 +52,11 @@ Configuration is stored at `${XDG_CONFIG_HOME:-~/.config}/blithub-client/config.
 
 ## Keyboard shortcuts
 
-On macOS use `Cmd`; on Linux `ui.Mods { cmd: true }` maps to `Ctrl`.
-
 On macOS use `Cmd`; on Linux `Cmd` maps to `Ctrl`. Press `Cmd/Ctrl+/` (or the toolbar `?` button) for the in-app cheat sheet.
 
 | Shortcut | Action |
 | --- | --- |
+| `Double-click` | Copy issue or PR number to clipboard |
 | `↑` / `↓` | Move selection in the focused panel (loads detail lazily) |
 | `Tab` | Cycle focus across docked visible panels |
 | `Esc` | Close the active modal, or clear the selected detail |
