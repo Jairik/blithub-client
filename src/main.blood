@@ -35,6 +35,7 @@ priv fn usage_text() -> str {
     out.push("                            monokai-pro, vesper, synthwave-84, poimandres, solarized-dark, cyberpunk-noir\n")
     out.push("  -p, --poll <seconds>      Poll interval in seconds (0 disables polling; clamped to 10..3600)\n")
     out.push("  -w, --window <view>       Open a panel popped out: issues | prs | projects | detail\n")
+    out.push("      --demo                Launch with built-in mock GitHub data offline (no gh calls)\n")
     out.push("      --smoke-fetch         Fetch the dashboard once via gh, print a summary line, and exit\n")
     out.push("  -h, --help                Show this help and exit\n")
     out
@@ -540,6 +541,144 @@ priv fn run_app(move initial_state: blithub.state.State, cli_dir_raw: str, cli_r
     code
 }
 
+priv fn run_demo_app(move initial_state: blithub.state.State) -> u8 needs { ui.WindowHost, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.sys.Env } {
+    let state = move initial_state
+    let r = ui.app.Runner.open<blithub.state.WinId, blithub.state.Msg>()
+    defer r.close()
+    r.set_quit_policy(.Explicit)
+
+    let result = 0u8
+    let running = true
+    let opened = false
+    let pending_clipboard: Option<str> = .None
+    while running {
+        let keep_going = r.next(
+            mut state,
+            shell,
+            blithub.ui_panels.draw_window,
+            |mut s, move msg, mut cmds| {
+                match move msg {
+                    .DrainEvents => {}
+                    other => {
+                        s.now_ms = std.perf.now_ns() / 1_000_000u64
+                        let action = blithub.state.apply_msg(mut s, move other, mut cmds)
+                        match move action {
+                            .None => {}
+                            .RefreshDashboard => {
+                                blithub.state.load_demo_state(mut s)
+                            }
+                            .LoadPrDetail { number } => {
+                                match blithub.state.demo_pr_detail_for(s, number) {
+                                    .Some(detail) => { s.pr_detail = .Some(move detail) }
+                                    .None => { s.pr_detail = .None }
+                                }
+                                s.pr_detail_loading = false
+                                s.loading_detail = false
+                            }
+                            .LoadIssueDetail { number } => {
+                                match blithub.state.demo_issue_detail_for(s, number) {
+                                    .Some(detail) => { s.issue_detail = .Some(move detail) }
+                                    .None => { s.issue_detail = .None }
+                                }
+                                s.issue_detail_loading = false
+                                s.loading_detail = false
+                            }
+                            .LoadProjectItems { project_number } => {
+                                let _ = project_number
+                                if s.project_items.len() == 0u64 {
+                                    s.project_items = blithub.demo.project_items()
+                                }
+                                s.loading_detail = false
+                            }
+                            .SyncPollConfig => {}
+                            .SaveConfig => {}
+                            .OpenUrl { url } => {
+                                let _ = blithub.config.open_url_in_browser(url)
+                            }
+                            .CopyToClipboard { text, label } => {
+                                let _ = label
+                                pending_clipboard = .Some(text)
+                            }
+                            .SelectWorkspaceDir { dir } => {
+                                let expanded = blithub.config.expand_home(dir)
+                                if blithub.config.dir_exists(expanded) {
+                                    s.workspace_dir = expanded.clone()
+                                    s.workspace_input.set(expanded.clone())
+                                    s.workspace_error = ""
+                                    s.browse_dir = expanded.clone()
+                                    s.dir_entries = blithub.config.list_subdirectories(expanded)
+                                    s.active_modal = .None
+                                } else {
+                                    s.workspace_error = "Directory does not exist: ${expanded}"
+                                    s.workspace_input.set(expanded.clone())
+                                    s.active_modal = .ProjectPicker
+                                }
+                            }
+                            .BrowseDir { dir } => {
+                                let raw = std.text.trim(dir).clone()
+                                let expanded = if raw.len() == 0 {
+                                    blithub.config.home_dir()
+                                } else {
+                                    blithub.config.expand_home(raw)
+                                }
+                                let target = if std.text.trim(expanded).len() == 0 {
+                                    blithub.config.home_dir()
+                                } else {
+                                    expanded
+                                }
+                                s.browse_dir = target.clone()
+                                s.workspace_input.set(target.clone())
+                                if blithub.config.dir_exists(target) {
+                                    s.dir_entries = blithub.config.list_subdirectories(target)
+                                    s.workspace_error = ""
+                                } else {
+                                    s.dir_entries = []
+                                    s.workspace_error = "Directory does not exist: ${target}"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+        )
+        match pending_clipboard.clone() {
+            .Some(text) => {
+                let written = false
+                let handle = r.window_handle(.Main)
+                if handle != 0u64 {
+                    written = ui.engine.host_clipboard_write(handle, text.clone())
+                }
+                if !written {
+                    let _ = blithub.config.write_clipboard(text)
+                }
+                pending_clipboard = .None
+            }
+            .None => {}
+        }
+        if !keep_going {
+            running = false
+            break
+        }
+        if !opened {
+            if r.has_open_error(.Main) {
+                let _ = print_err(
+                    "blithub: failed to open a native window. Native windows require a Wayland or X11 display and the wgpu-native v29 renderer.\n"
+                )
+                let _ = print_err(
+                    "blithub: use `blithub-client --smoke-fetch --repo owner/repo` for headless CLI verification.\n"
+                )
+                result = 2u8
+                running = false
+                break
+            }
+            if r.is_open(.Main) {
+                opened = true
+            }
+        }
+    }
+    result
+}
+
 priv fn cli_dispatch() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
     let args = std.os.args()
     let cli = blithub.config.parse_cli_args(args)
@@ -549,6 +688,12 @@ priv fn cli_dispatch() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std
     }
     if has_raw_flag(args, "--smoke-fetch") {
         return run_smoke_fetch(cli)
+    }
+    if cli.demo {
+        let cfg = blithub.model.AppConfig {}
+        let state = blithub.state.init_state(cfg, cli, "")
+        blithub.state.load_demo_state(mut state)
+        return run_demo_app(move state)
     }
 
     let cfg_path = blithub.config.config_path()

@@ -19,7 +19,7 @@ A native GitHub browser/desktop client written in 100% [Blood](https://github.co
 - Configurable polling presets (Off, 15s, 30s, 60s, 2m, 5m, custom) with focus-aware pausing and **adaptive GraphQL rate-limit backoff** (2x under 20% remaining, 4x under 10%, paused under 5%), plus a live quota HUD.
 - **Pause / Resume auto-refresh** button next to the status-bar quota readout, with a paused overlay scrim (`⏸ PAUSED`), paused refresh ring (`||`), and one-click Resume in Poll Settings.
 - Background `gh` worker with non-blocking dashboard, PR/issue detail, and project item fetches.
-- Headless UI tests and a `--smoke-fetch` CLI mode for verifying the real `gh` GraphQL backend without a display.
+- Headless UI tests, a `--demo` offline mock-data mode for screenshots, and a `--smoke-fetch` CLI mode for verifying the real `gh` GraphQL backend without a display.
 
 ## Quick start
 
@@ -32,8 +32,11 @@ blood build blithub.main -o blithub-client --release
 
 ./blithub-client --repo owner/repo
 ./blithub-client --dir ~/work/my-project
+./blithub-client --demo
 ./blithub-client --smoke-fetch --repo cli/cli
 ```
+
+`--demo` launches the full UI offline with realistic mock GitHub data (`acme/nebula-engine`) for screenshots and UI exploration. It makes no `gh` calls and never reads or writes your saved config.
 
 On launch, BLithub uses the `--dir` workspace if provided, otherwise the last-used workspace directory, otherwise the repository from `--repo` (or the saved repo), and opens the **Project Picker** automatically on a first run with no saved workspace or repo.
 
@@ -78,6 +81,7 @@ On macOS use `Cmd`; on Linux `Cmd` maps to `Ctrl`. Press `Cmd/Ctrl+/` (or the to
 | `-t, --theme <slug>` | Starting theme (24 built-in): `obsidian-mint`, `midnight-tokyo`, `nord-frost`, `gruvbox-warm`, `github-light`, `solarized-light`, `catppuccin-mocha`, `dracula`, `rose-pine`, `one-dark-pro`, `kanagawa-wave`, `catppuccin-latte`, `linear`, `whirl`, `forest`, `ghostty-dark`, `everforest`, `ayu-mirage`, `monokai-pro`, `vesper`, `synthwave-84`, `poimandres`, `solarized-dark`, `cyberpunk-noir`. |
 | `-p, --poll <seconds>` | Poll interval in seconds; `0` disables polling; values are clamped to `10..3600`. |
 | `-w, --window <view>` | Start with a view popped out: `issues`, `prs`, `projects`, or `detail`. |
+| `--demo` | Launch with built-in mock GitHub data for screenshots and offline UI exploration (no `gh` calls, no config side effects; defaults to the `linear` theme). |
 | `--smoke-fetch` | Fetch the dashboard once via `gh api graphql`, print the summary line, and exit (`0` ok / `1` error). |
 | `-h, --help` | Print usage and exit. |
 

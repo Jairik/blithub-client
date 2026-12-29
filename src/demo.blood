@@ -1,0 +1,539 @@
+namespace blithub.demo
+
+priv fn demo_pr_body() -> str {
+    r#"## Summary
+
+This PR replaces the single-process signing key path with a **rotation-safe** token pipeline. In-flight sessions keep verifying against the retiring key while new tokens are minted with the active key.
+
+- Rotates the active JWKS entry without dropping live sessions.
+- Adds a bounded grace window for retiring keys.
+- Publishes rotation metrics and structured audit events.
+- [x] Key ring loader updated
+- [x] Grace-window verification tests
+- [ ] Production rollout runbook approved
+- [ ] Backfill audit index in `us-east-1`
+
+### Rollout Matrix
+
+| Stage | Window | Owner | Notes |
+| --- | --- | --- | --- |
+| Canary | Jan 6 09:00-11:00 UTC | @mira | <br>Watch `auth.token.mint` error rate and p99 latency for the rotation path before widening traffic.<br> |
+| Regional | Jan 7 09:00-13:00 UTC | @alex | <br>Roll out to `us-east-1` then `eu-west-1`; keep the previous key loaded for 24 hours.<br> |
+| Global | Jan 8 09:00 UTC | @jordan | <br>Retire the legacy signing key after every regional dashboard stays green for two consecutive hours.<br> |
+
+### Key diff
+
+```diff
+@@ -41,7 +41,9 @@ fn verify_token(claims: Claims) -> Result<Session> {
+-    let key = active_keyring.current()?;
++    let key = active_keyring
++        .resolve(claims.kid)
++        .or_else(|| active_keyring.retiring(claims.kid))?;
+     verify_signature(&key, claims)
+ }
+```
+
+> Rotation is idempotent: re-running the job refreshes the grace window instead of replacing the active key.
+
+Closes #138."#
+}
+
+priv fn demo_issue_body() -> str {
+    r#"## Summary
+
+During the last key ceremony, tokens minted by the old replica failed verification for up to 90 seconds because `active_keyring.current()` swapped before retiring keys were published.
+
+### Acceptance Criteria
+
+- [x] Resolver checks the full active key ring by `kid`
+- [x] Retiring keys remain verifiable for a configurable grace window
+- [ ] Rotation job emits `keyring.rotate` audit events
+- [ ] Rollback runbook covers partial key publication
+
+### Impact Matrix
+
+| Surface | Current behavior | Target behavior | Risk |
+| --- | --- | --- | --- |
+| Token verification | <br>Uses only the active key and rejects tokens signed by the previous key during a ceremony.<br> | <br>Resolves by `kid` across active and retiring keys in a single bounded lookup.<br> | Medium |
+| Session refresh | <br>Drops the session and forces re-authentication when verification fails.<br> | <br>Refreshes seamlessly during the grace window without impacting signed-in users.<br> | Low |
+| Audit trail | <br>Only logs successful rotations at job end.<br> | <br>Emits per-key mint, verify, and retire events with request IDs and regions.<br> | Low |
+
+```diff
+@@ -18,6 +18,10 @@ fn resolve_key(kid: &str) -> Option<SigningKey> {
+-    active.current().clone()
++    active
++        .find(kid)
++        .or_else(|| retiring.find(kid))
++        .cloned()
+ }
+```
+
+Raised during incident review for `auth-2026-12-19`."#
+}
+
+pub fn pr_detail() -> blithub.model.PrDetail {
+    blithub.model.PrDetail {
+        number: 142u64
+        body: demo_pr_body()
+        merge_state_status: "CLEAN"
+        review_decision: "APPROVED"
+        assignees: ["alex"]
+        checks: [
+            blithub.model.CheckItem { name: "build", status: "COMPLETED", conclusion: "SUCCESS", url: "" }
+            blithub.model.CheckItem { name: "test / auth", status: "COMPLETED", conclusion: "SUCCESS", url: "" }
+            blithub.model.CheckItem { name: "lint", status: "COMPLETED", conclusion: "SUCCESS", url: "" }
+        ]
+        comments: [
+            blithub.model.CommentItem {
+                author: "mira"
+                body: r#"The retry budget looks right to me. One nit: can we keep the old key in the metrics label so dashboards can split verification by `kid`?
+
+- [x] Verified canary drain behavior
+- [x] Confirmed rollback path with `KEY_RING_STRATEGY=previous`"#
+                created_at: "2026-12-29 08:55"
+            }
+            blithub.model.CommentItem {
+                author: "jordan"
+                body: "Audit events are wired up on my side. **LGTM** once the staging backfill checkbox is ticked."
+                created_at: "2026-12-29 09:08"
+            }
+        ]
+        loaded: true
+    }
+}
+
+pub fn issue_detail() -> blithub.model.IssueDetail {
+    blithub.model.IssueDetail {
+        number: 138u64
+        body: demo_issue_body()
+        milestone: "Security Hardening Q4"
+        comments: [
+            blithub.model.CommentItem {
+                author: "alex"
+                body: "Reproduced on staging with a 60s clock skew. I can take the resolver change if we want to split it from the rollout automation."
+                created_at: "2026-12-28 17:22"
+            }
+            blithub.model.CommentItem {
+                author: "mira"
+                body: r#"I picked this up in #142 - the remaining checkboxes are rollout follow-ups:
+
+- [ ] backfill audit index
+- [ ] approve runbook"#
+                created_at: "2026-12-29 08:40"
+            }
+        ]
+        loaded: true
+    }
+}
+
+pub fn pr_detail_fallback(pr: blithub.model.PrItem) -> blithub.model.PrDetail {
+    let title = pr.title.clone()
+    let branch = pr.head_ref.clone()
+    let author = pr.author.clone()
+    let ci = std.text.lower(pr.ci_state)
+    let ci_conclusion = if ci == "passing" || ci == "success" { "SUCCESS" } else if ci == "failing" || ci == "failure" { "FAILURE" } else { "PENDING" }
+    let body = r#"## Summary
+
+${title}
+
+### Verification
+
+- [x] Unit tests added for the new path
+- [x] Local smoke check passes
+- [ ] Reviewer sign-off recorded
+
+```diff
+@@ -1,2 +1,2 @@
+- legacy behavior
++ updated behavior
+```"#
+    let comment_body = "Pushed an update on `${branch}` and resolved the latest review notes."
+    blithub.model.PrDetail {
+        number: pr.number
+        body
+        merge_state_status: pr.mergeable.clone()
+        review_decision: "REVIEW_REQUIRED"
+        assignees: pr.review_requests.clone()
+        checks: [
+            blithub.model.CheckItem { name: "ci / checks", status: "COMPLETED", conclusion: ci_conclusion, url: "" }
+        ]
+        comments: [
+            blithub.model.CommentItem { author, body: comment_body, created_at: "2026-12-29 09:00" }
+        ]
+        loaded: true
+    }
+}
+
+pub fn issue_detail_fallback(issue: blithub.model.IssueItem) -> blithub.model.IssueDetail {
+    let title = issue.title.clone()
+    let author = issue.author.clone()
+    let body = r#"## Summary
+
+${title}
+
+### Triage Checklist
+
+- [x] Reproduced and labeled
+- [ ] Owner assigned
+- [ ] Fix merged and verified
+
+| Field | Details |
+| --- | --- |
+| Reporter | <br>@${author}<br> |
+| Status | <br>Under active triage<br> |
+| Next step | <br>Attach logs and confirm the affected environment.<br> |"#
+    let comment_body = "Thanks for the report - I can reproduce this on the staging workspace."
+    blithub.model.IssueDetail {
+        number: issue.number
+        body
+        milestone: "Platform Reliability"
+        comments: [
+            blithub.model.CommentItem { author, body: comment_body, created_at: "2026-12-29 09:00" }
+        ]
+        loaded: true
+    }
+}
+
+pub fn project_items() -> Vec<blithub.model.ProjectItem> {
+    let items: Vec<blithub.model.ProjectItem> = []
+    items.push(blithub.model.ProjectItem {
+        id: "PVTI_demo_1"
+        item_type: "Issue"
+        title: "Rotate OAuth signing keys without dropping in-flight sessions"
+        state: "OPEN"
+        number: 138u64
+        repo: "acme/nebula-engine"
+        url: "https://github.com/acme/nebula-engine/issues/138"
+        status: "In Progress"
+        fields: [
+            blithub.model.ProjectFieldVal { field_name: "Status", value: "In Progress" }
+            blithub.model.ProjectFieldVal { field_name: "Sprint", value: "2026-Q4.3" }
+            blithub.model.ProjectFieldVal { field_name: "Priority", value: "High" }
+            blithub.model.ProjectFieldVal { field_name: "Area", value: "Security" }
+            blithub.model.ProjectFieldVal { field_name: "Estimate", value: "L" }
+        ]
+    })
+    items.push(blithub.model.ProjectItem {
+        id: "PVTI_demo_2"
+        item_type: "PullRequest"
+        title: "Harden OAuth token rotation path"
+        state: "OPEN"
+        number: 142u64
+        repo: "acme/nebula-engine"
+        url: "https://github.com/acme/nebula-engine/pull/142"
+        status: "In Review"
+        fields: [
+            blithub.model.ProjectFieldVal { field_name: "Status", value: "In Review" }
+            blithub.model.ProjectFieldVal { field_name: "Sprint", value: "2026-Q4.3" }
+            blithub.model.ProjectFieldVal { field_name: "Priority", value: "High" }
+            blithub.model.ProjectFieldVal { field_name: "Area", value: "Security" }
+            blithub.model.ProjectFieldVal { field_name: "Estimate", value: "L" }
+        ]
+    })
+    items.push(blithub.model.ProjectItem {
+        id: "PVTI_demo_3"
+        item_type: "Issue"
+        title: "Provision multi-region staging buckets with Terraform"
+        state: "OPEN"
+        number: 141u64
+        repo: "acme/nebula-engine"
+        url: "https://github.com/acme/nebula-engine/issues/141"
+        status: "Todo"
+        fields: [
+            blithub.model.ProjectFieldVal { field_name: "Status", value: "Todo" }
+            blithub.model.ProjectFieldVal { field_name: "Sprint", value: "2026-Q4.4" }
+            blithub.model.ProjectFieldVal { field_name: "Priority", value: "Low" }
+            blithub.model.ProjectFieldVal { field_name: "Area", value: "Infrastructure" }
+            blithub.model.ProjectFieldVal { field_name: "Estimate", value: "L" }
+        ]
+    })
+    items.push(blithub.model.ProjectItem {
+        id: "PVTI_demo_4"
+        item_type: "Issue"
+        title: "Add build cache metrics export to telemetry pipeline"
+        state: "OPEN"
+        number: 139u64
+        repo: "acme/nebula-engine"
+        url: "https://github.com/acme/nebula-engine/issues/139"
+        status: "Todo"
+        fields: [
+            blithub.model.ProjectFieldVal { field_name: "Status", value: "Todo" }
+            blithub.model.ProjectFieldVal { field_name: "Sprint", value: "2026-Q4.4" }
+            blithub.model.ProjectFieldVal { field_name: "Priority", value: "Medium" }
+            blithub.model.ProjectFieldVal { field_name: "Area", value: "Observability" }
+            blithub.model.ProjectFieldVal { field_name: "Estimate", value: "M" }
+        ]
+    })
+    items.push(blithub.model.ProjectItem {
+        id: "PVTI_demo_5"
+        item_type: "Issue"
+        title: "Document zero-downtime schema v5 migration playbook"
+        state: "CLOSED"
+        number: 137u64
+        repo: "acme/nebula-engine"
+        url: "https://github.com/acme/nebula-engine/issues/137"
+        status: "Done"
+        fields: [
+            blithub.model.ProjectFieldVal { field_name: "Status", value: "Done" }
+            blithub.model.ProjectFieldVal { field_name: "Sprint", value: "2026-Q4.2" }
+            blithub.model.ProjectFieldVal { field_name: "Priority", value: "Low" }
+            blithub.model.ProjectFieldVal { field_name: "Area", value: "Documentation" }
+            blithub.model.ProjectFieldVal { field_name: "Estimate", value: "S" }
+        ]
+    })
+    items
+}
+
+pub fn dashboard() -> blithub.model.DashboardPayload {
+    let prs: Vec<blithub.model.PrItem> = []
+    prs.push(blithub.model.PrItem {
+        number: 142u64
+        title: "Harden OAuth token rotation path"
+        state: "OPEN"
+        is_draft: false
+        url: "https://github.com/acme/nebula-engine/pull/142"
+        author: "alex"
+        updated_at: "2026-12-29T09:12:00Z"
+        head_ref: "feat/oauth-token-rotation"
+        base_ref: "main"
+        mergeable: "MERGEABLE"
+        ci_state: "PASSING"
+        additions: 348u64
+        deletions: 121u64
+        changed_files: 14u64
+        comment_count: 3u64
+        review_requests: ["mira", "jordan"]
+        labels: [
+            blithub.model.Label { name: "Type: Security", color: "#d73a4a" }
+            blithub.model.Label { name: "Priority: High", color: "#b60205" }
+            blithub.model.Label { name: "Size: Large", color: "#5319e7" }
+        ]
+    })
+    prs.push(blithub.model.PrItem {
+        number: 143u64
+        title: "Persist rotated signing keys in session store"
+        state: "OPEN"
+        is_draft: false
+        url: "https://github.com/acme/nebula-engine/pull/143"
+        author: "mira"
+        updated_at: "2026-12-29T08:20:00Z"
+        head_ref: "feat/oauth-session-store"
+        base_ref: "feat/oauth-token-rotation"
+        mergeable: "MERGEABLE"
+        ci_state: "PENDING"
+        additions: 196u64
+        deletions: 44u64
+        changed_files: 9u64
+        comment_count: 1u64
+        review_requests: ["alex"]
+        labels: [
+            blithub.model.Label { name: "Type: Feature", color: "#1d76db" }
+            blithub.model.Label { name: "Priority: Medium", color: "#fbca04" }
+            blithub.model.Label { name: "Size: Medium", color: "#0e8a16" }
+        ]
+    })
+    prs.push(blithub.model.PrItem {
+        number: 144u64
+        title: "Emit audit events for every token mint"
+        state: "OPEN"
+        is_draft: false
+        url: "https://github.com/acme/nebula-engine/pull/144"
+        author: "jordan"
+        updated_at: "2026-12-29T07:45:00Z"
+        head_ref: "feat/oauth-audit-log"
+        base_ref: "feat/oauth-session-store"
+        mergeable: "MERGEABLE"
+        ci_state: "PASSING"
+        additions: 87u64
+        deletions: 12u64
+        changed_files: 5u64
+        comment_count: 0u64
+        review_requests: ["mira"]
+        labels: [
+            blithub.model.Label { name: "Type: Security", color: "#d73a4a" }
+            blithub.model.Label { name: "Priority: Medium", color: "#fbca04" }
+            blithub.model.Label { name: "Size: Small", color: "#0e8a16" }
+        ]
+    })
+    prs.push(blithub.model.PrItem {
+        number: 145u64
+        title: "Bump gateway client and tighten retry budget"
+        state: "OPEN"
+        is_draft: false
+        url: "https://github.com/acme/nebula-engine/pull/145"
+        author: "priya"
+        updated_at: "2026-12-28T22:05:00Z"
+        head_ref: "chore/gateway-retry-budget"
+        base_ref: "main"
+        mergeable: "MERGEABLE"
+        ci_state: "FAILING"
+        additions: 54u64
+        deletions: 73u64
+        changed_files: 7u64
+        comment_count: 2u64
+        review_requests: ["alex"]
+        labels: [
+            blithub.model.Label { name: "Type: Infra", color: "#0e8a16" }
+            blithub.model.Label { name: "Priority: Medium", color: "#fbca04" }
+            blithub.model.Label { name: "Size: Small", color: "#0e8a16" }
+        ]
+    })
+    prs.push(blithub.model.PrItem {
+        number: 146u64
+        title: "wip: experimental graph cache"
+        state: "OPEN"
+        is_draft: true
+        url: "https://github.com/acme/nebula-engine/pull/146"
+        author: "leo"
+        updated_at: "2026-12-28T18:40:00Z"
+        head_ref: "wip/graph-cache"
+        base_ref: "main"
+        mergeable: "UNKNOWN"
+        ci_state: "PENDING"
+        additions: 512u64
+        deletions: 38u64
+        changed_files: 21u64
+        comment_count: 0u64
+        review_requests: []
+        labels: [
+            blithub.model.Label { name: "Type: Feature", color: "#1d76db" }
+            blithub.model.Label { name: "Priority: Low", color: "#c2e0c6" }
+            blithub.model.Label { name: "Size: Large", color: "#5319e7" }
+        ]
+    })
+
+    let issues: Vec<blithub.model.IssueItem> = []
+    issues.push(blithub.model.IssueItem {
+        number: 138u64
+        title: "Rotate OAuth signing keys without dropping in-flight sessions"
+        state: "OPEN"
+        state_reason: ""
+        url: "https://github.com/acme/nebula-engine/issues/138"
+        author: "mira"
+        updated_at: "2026-12-29T08:42:00Z"
+        created_at: "2026-12-21T14:05:00Z"
+        comment_count: 6u64
+        assignees: ["alex", "mira"]
+        labels: [
+            blithub.model.Label { name: "Type: Security", color: "#d73a4a" }
+            blithub.model.Label { name: "Priority: High", color: "#b60205" }
+            blithub.model.Label { name: "Size: Large", color: "#5319e7" }
+        ]
+    })
+    issues.push(blithub.model.IssueItem {
+        number: 139u64
+        title: "Add build cache metrics export to telemetry pipeline"
+        state: "OPEN"
+        state_reason: ""
+        url: "https://github.com/acme/nebula-engine/issues/139"
+        author: "jordan"
+        updated_at: "2026-12-28T19:10:00Z"
+        created_at: "2026-12-22T09:30:00Z"
+        comment_count: 3u64
+        assignees: ["jordan"]
+        labels: [
+            blithub.model.Label { name: "Type: Feature", color: "#1d76db" }
+            blithub.model.Label { name: "Priority: Medium", color: "#fbca04" }
+            blithub.model.Label { name: "Size: Medium", color: "#0e8a16" }
+        ]
+    })
+    issues.push(blithub.model.IssueItem {
+        number: 140u64
+        title: "Flaky integration test: edge router retries on 502"
+        state: "OPEN"
+        state_reason: ""
+        url: "https://github.com/acme/nebula-engine/issues/140"
+        author: "priya"
+        updated_at: "2026-12-28T11:30:00Z"
+        created_at: "2026-12-24T16:15:00Z"
+        comment_count: 3u64
+        assignees: ["priya"]
+        labels: [
+            blithub.model.Label { name: "Type: Bug", color: "#d73a4a" }
+            blithub.model.Label { name: "Priority: Medium", color: "#fbca04" }
+            blithub.model.Label { name: "Size: Small", color: "#0e8a16" }
+        ]
+    })
+    issues.push(blithub.model.IssueItem {
+        number: 137u64
+        title: "Document zero-downtime schema v5 migration playbook"
+        state: "OPEN"
+        state_reason: ""
+        url: "https://github.com/acme/nebula-engine/issues/137"
+        author: "jordan"
+        updated_at: "2026-12-27T17:05:00Z"
+        created_at: "2026-12-19T10:40:00Z"
+        comment_count: 0u64
+        assignees: []
+        labels: [
+            blithub.model.Label { name: "Type: Infra", color: "#0e8a16" }
+            blithub.model.Label { name: "Priority: Low", color: "#c2e0c6" }
+            blithub.model.Label { name: "Size: Small", color: "#0e8a16" }
+        ]
+    })
+    issues.push(blithub.model.IssueItem {
+        number: 141u64
+        title: "Provision multi-region staging buckets with Terraform"
+        state: "OPEN"
+        state_reason: ""
+        url: "https://github.com/acme/nebula-engine/issues/141"
+        author: "leo"
+        updated_at: "2026-12-27T16:20:00Z"
+        created_at: "2026-12-18T13:25:00Z"
+        comment_count: 0u64
+        assignees: ["leo"]
+        labels: [
+            blithub.model.Label { name: "Type: Infra", color: "#0e8a16" }
+            blithub.model.Label { name: "Priority: Low", color: "#c2e0c6" }
+            blithub.model.Label { name: "Size: Large", color: "#5319e7" }
+        ]
+    })
+    issues.push(blithub.model.IssueItem {
+        number: 136u64
+        title: "Mount indexes for the edge router cold start"
+        state: "OPEN"
+        state_reason: ""
+        url: "https://github.com/acme/nebula-engine/issues/136"
+        author: "priya"
+        updated_at: "2026-12-26T14:50:00Z"
+        created_at: "2026-12-15T08:10:00Z"
+        comment_count: 0u64
+        assignees: []
+        labels: [
+            blithub.model.Label { name: "Type: Infra", color: "#0e8a16" }
+            blithub.model.Label { name: "Priority: Medium", color: "#fbca04" }
+            blithub.model.Label { name: "Size: Medium", color: "#0e8a16" }
+        ]
+    })
+
+    let projects: Vec<blithub.model.ProjectMeta> = []
+    projects.push(blithub.model.ProjectMeta {
+        id: "PVT_demo_roadmap"
+        number: 4u64
+        title: "Q2 Platform Roadmap"
+        url: "https://github.com/orgs/acme/projects/4"
+        closed: false
+        item_count: 5u64
+        field_count: 5u64
+    })
+
+    blithub.model.DashboardPayload {
+        repo: blithub.model.RepoRef { owner: "acme", name: "nebula-engine" }
+        is_org: true
+        prs
+        issues
+        projects
+        selected_project_number: 4u64
+        project_items: project_items()
+        rate_limit: blithub.model.RateLimitInfo {
+            limit: 5000u64
+            remaining: 4918u64
+            used: 82u64
+            cost: 2u64
+            reset_at: "2026-12-29T15:30:00Z"
+            known: true
+        }
+        fetched_at_ms: 0u64
+        warning: ""
+    }
+}

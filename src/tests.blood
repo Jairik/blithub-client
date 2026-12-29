@@ -2303,3 +2303,149 @@ test "copy notice renders cleanly in status bar and keybindings help" {
     help.active_modal = .Keybindings
     assert headless_main_nodes(help) > 0u64
 }
+
+// ---------------------------------------------------------------------------
+// Demo mode
+// ---------------------------------------------------------------------------
+
+test "CLI --demo flag parses and demo state renders rich offline data headless" {
+    let parsed = blithub.config.parse_cli_args(["blithub-client", "--demo"])
+    assert parsed.demo
+    let plain = blithub.config.parse_cli_args(["blithub-client"])
+    assert !plain.demo
+    let themed = blithub.config.parse_cli_args(["--demo", "--theme", "nord-frost", "--window", "projects"])
+    assert themed.demo && themed.theme == "nord-frost" && themed.popout_view == "projects"
+
+    let configured = blithub.model.AppConfig {
+        repo: "real-owner/real-repo"
+        theme_name: "dracula"
+        last_workspace_dir: "/home/real/work"
+    }
+    let cli = blithub.config.CliArgs { demo: true }
+    let s = blithub.state.init_state(configured, cli, "/tmp/should-not-write-config.json")
+    assert s.demo
+    assert s.theme is .Linear
+    assert s.config_path == ""
+    assert s.active_modal is .None
+
+    let themed_state = blithub.state.init_state(
+        blithub.model.AppConfig {},
+        blithub.config.CliArgs { demo: true, theme: "nord-frost" },
+        "",
+    )
+    assert themed_state.theme is .NordFrost
+    let project_state = blithub.state.init_state(
+        blithub.model.AppConfig {},
+        blithub.config.CliArgs { demo: true, popout_view: "projects" },
+        "",
+    )
+    assert project_state.popped_projects
+
+    blithub.state.load_demo_state(mut s)
+    match s.repo {
+        .Some(r) => {
+            assert r.owner == "acme"
+            assert r.name == "nebula-engine"
+        }
+        .None => assert false,
+    }
+    assert s.viewer_login == "alex"
+    assert s.repo_input.value == "acme/nebula-engine"
+    assert s.issues.len() == 6u64
+    assert s.prs.len() == 5u64
+    assert s.projects.len() == 1u64 && s.projects[0u64].title == "Q2 Platform Roadmap"
+    assert s.project_items.len() == 5u64
+    assert s.show_issues && s.show_prs && !s.show_projects
+    assert s.rate_limit.known
+    assert s.rate_limit.remaining == 4918u64
+    assert s.rate_limit.limit == 5000u64
+    assert s.rate_limit.cost == 2u64
+    assert blithub.model.format_eta_compact(s.poll_cfg, s.rate_limit) == "~3d 10h safe"
+
+    // At least one High priority security issue drives the urgent tint.
+    let urgent_count = 0u64
+    for issue in s.issues {
+        if blithub.state.is_urgent_issue(issue) { urgent_count += 1u64 }
+    }
+    assert urgent_count >= 1u64
+
+    // Selected PR #142 has pre-populated rich Markdown detail.
+    match s.selected {
+        .Pr { number } => assert number == 142u64,
+        _ => assert false,
+    }
+    match s.pr_detail {
+        .Some(d) => {
+            assert d.number == 142u64 && d.loaded
+            assert std.text.contains(d.body, "## Summary")
+            assert std.text.contains(d.body, "### Rollout Matrix")
+            assert std.text.contains(d.body, "- [x] ")
+            assert std.text.contains(d.body, "| Stage | Window |")
+            assert std.text.contains(d.body, "```diff")
+            assert d.comments.len() == 2u64
+        }
+        .None => assert false,
+    }
+    match s.issue_detail {
+        .Some(d) => {
+            assert d.number == 138u64 && d.loaded
+            assert std.text.contains(d.body, "## Summary")
+            assert std.text.contains(d.body, "### Impact Matrix")
+            assert std.text.contains(d.body, "- [ ] ")
+            assert std.text.contains(d.body, "```diff")
+            assert d.comments.len() == 2u64
+        }
+        .None => assert false,
+    }
+
+    // The PR stack indents #142 -> #143 -> #144.
+    let rows = blithub.state.order_prs_with_stacks(blithub.state.filtered_prs(s))
+    assert rows.len() == 5u64
+    let d142 = 99u64
+    let d143 = 99u64
+    let d144 = 99u64
+    for row in rows {
+        if row.pr.number == 142u64 { d142 = row.depth.to_u64() }
+        if row.pr.number == 143u64 { d143 = row.depth.to_u64() }
+        if row.pr.number == 144u64 { d144 = row.depth.to_u64() }
+    }
+    assert d142 == 0u64
+    assert d143 == 1u64
+    assert d144 == 2u64
+
+    // Main three-column layout, Projects panel, and detail all render headless.
+    assert headless_main_nodes(s.clone()) > 0u64
+    let with_projects = s.clone()
+    with_projects.show_projects = true
+    assert headless_main_nodes(with_projects) > 0u64
+    assert headless_window_nodes(.Projects, s.clone(), 1120.0, 760.0) > 0u64
+
+    // Clicking other mock items shows fallback detail without emitting a gh action.
+    let a_pr = dispatch(mut s, .SelectPr { number: 145u64 })
+    assert a_pr is .None
+    match s.pr_detail {
+        .Some(d) => {
+            assert d.number == 145u64 && d.loaded
+            assert std.text.contains(d.body, "## Summary")
+        }
+        .None => assert false,
+    }
+    let a_issue = dispatch(mut s, .SelectIssue { number: 140u64 })
+    assert a_issue is .None
+    match s.issue_detail {
+        .Some(d) => {
+            assert d.number == 140u64 && d.loaded
+            assert std.text.contains(d.body, "## Summary")
+        }
+        .None => assert false,
+    }
+    assert headless_main_nodes(s.clone()) > 0u64
+
+    // Ticking and refreshing stay offline and keep the demo populated.
+    let tick = dispatch(mut s, .Tick)
+    assert tick is .None
+    let refresh = dispatch(mut s, .RefreshNow)
+    assert refresh is .RefreshDashboard
+    blithub.state.load_demo_state(mut s)
+    assert s.issues.len() == 6u64 && s.prs.len() == 5u64
+}

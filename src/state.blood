@@ -171,6 +171,7 @@ pub struct State {
     pub active_modal: ActiveModal = .None
     pub window_focused: bool = true
     pub config_path: str = ""
+    pub demo: bool = false
     pub now_ms: u64 = 0
     pub last_click: Option<LastClick> = .None
     pub copy_notice: Option<str> = .None
@@ -198,6 +199,8 @@ priv fn parse_u64_opt(raw: str) -> Option<u64> {
 pub fn init_state(cfg: blithub.model.AppConfig, cli: blithub.config.CliArgs, config_path: str) -> State {
     let theme = if std.text.trim(cli.theme).len() > 0 {
         blithub.theme.theme_from_slug(cli.theme)
+    } else if cli.demo {
+        blithub.theme.ThemeId.Linear
     } else {
         blithub.theme.theme_from_slug(cfg.theme_name)
     }
@@ -262,7 +265,9 @@ pub fn init_state(cfg: blithub.model.AppConfig, cli: blithub.config.CliArgs, con
     let recent_workspaces = cfg.recent_workspaces.clone()
     let workspace_input = ui.TextField {}
     workspace_input.set(workspace_dir.clone())
-    let active_modal: ActiveModal = if std.text.trim(repo_raw).len() == 0 && workspace_dir.len() == 0 {
+    let active_modal: ActiveModal = if cli.demo {
+        .None
+    } else if std.text.trim(repo_raw).len() == 0 && workspace_dir.len() == 0 {
         .ProjectPicker
     } else {
         .None
@@ -335,12 +340,82 @@ pub fn init_state(cfg: blithub.model.AppConfig, cli: blithub.config.CliArgs, con
         collapsed_stages: []
         active_modal
         window_focused: true
-        config_path: config_path.clone()
+        config_path: if cli.demo { "" } else { config_path.clone() }
+        demo: cli.demo
         now_ms: 0u64
         last_click: .None
         copy_notice: .None
         copy_notice_gen: 0u64
     }
+}
+
+pub fn demo_pr_detail_for(s: State, number: u64) -> Option<blithub.model.PrDetail> {
+    let i = 0u64
+    while i < s.prs.len() {
+        if s.prs[i].number == number {
+            if number == 142u64 {
+                return .Some(blithub.demo.pr_detail())
+            }
+            return .Some(blithub.demo.pr_detail_fallback(s.prs[i].clone()))
+        }
+        i += 1u64
+    }
+    .None
+}
+
+pub fn demo_issue_detail_for(s: State, number: u64) -> Option<blithub.model.IssueDetail> {
+    let i = 0u64
+    while i < s.issues.len() {
+        if s.issues[i].number == number {
+            if number == 138u64 {
+                return .Some(blithub.demo.issue_detail())
+            }
+            return .Some(blithub.demo.issue_detail_fallback(s.issues[i].clone()))
+        }
+        i += 1u64
+    }
+    .None
+}
+
+pub fn load_demo_state(mut s: State) {
+    let payload = blithub.demo.dashboard()
+    s.demo = true
+    s.repo = .Some(payload.repo)
+    s.repo_input.set("acme/nebula-engine")
+    s.is_org = payload.is_org
+    s.viewer_login = "alex"
+    s.prs = payload.prs
+    s.issues = payload.issues
+    s.projects = payload.projects
+    s.selected_project_number = payload.selected_project_number
+    s.project_items = payload.project_items
+    s.rate_limit = payload.rate_limit
+    s.warning = ""
+    s.last_error = ""
+    s.poll_cfg = blithub.model.PollConfig {
+        enabled: true
+        interval_secs: 121u64
+        pause_when_unfocused: true
+        adaptive_backoff: true
+    }
+    s.poll_custom_input.set("${s.poll_cfg.interval_secs}")
+    s.seconds_until_poll = blithub.model.effective_poll_secs(s.poll_cfg, s.rate_limit)
+    s.poll_elapsed_ms = 0u64
+    s.show_issues = true
+    s.show_prs = true
+    s.show_projects = false
+    s.focused_panel = .Prs
+    s.active_modal = .None
+    s.loading_dashboard = false
+    s.loading_detail = false
+    s.pr_detail_loading = false
+    s.issue_detail_loading = false
+    s.popout_pr_detail_loading = false
+    s.popout_issue_detail_loading = false
+    s.collapsed_stages = []
+    s.selected = .Pr { number: 142u64 }
+    s.pr_detail = .Some(blithub.demo.pr_detail())
+    s.issue_detail = .Some(blithub.demo.issue_detail())
 }
 
 pub fn to_app_config(s: State) -> blithub.model.AppConfig {
@@ -432,6 +507,22 @@ priv fn move_selection_prs(mut s: State, delta: i64) -> StateAction {
     }
     let number = items[next.to_u64()].number
     s.selected = .Pr { number }
+    if s.demo {
+        match demo_pr_detail_for(s, number) {
+            .Some(detail) => {
+                s.pr_detail = .Some(move detail)
+                s.pr_detail_loading = false
+                s.loading_detail = false
+                return StateAction.None
+            }
+            .None => {
+                s.pr_detail = .None
+                s.pr_detail_loading = false
+                s.loading_detail = false
+                return StateAction.None
+            }
+        }
+    }
     s.pr_detail = .None
     s.pr_detail_loading = true
     s.loading_detail = true
@@ -467,6 +558,22 @@ priv fn move_selection_issues(mut s: State, delta: i64) -> StateAction {
     }
     let number = items[next.to_u64()].number
     s.selected = .Issue { number }
+    if s.demo {
+        match demo_issue_detail_for(s, number) {
+            .Some(detail) => {
+                s.issue_detail = .Some(move detail)
+                s.issue_detail_loading = false
+                s.loading_detail = false
+                return StateAction.None
+            }
+            .None => {
+                s.issue_detail = .None
+                s.issue_detail_loading = false
+                s.loading_detail = false
+                return StateAction.None
+            }
+        }
+    }
     s.issue_detail = .None
     s.issue_detail_loading = true
     s.loading_detail = true
@@ -602,6 +709,9 @@ pub fn apply_msg(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> StateAc
         .Noop => StateAction.None
         .DrainEvents => StateAction.None
         .Tick => {
+            if s.demo {
+                return StateAction.None
+            }
             if !s.poll_cfg.enabled {
                 return StateAction.None
             }
@@ -904,10 +1014,26 @@ pub fn apply_msg(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> StateAc
                 copy_number_action(mut s, mut cmds, number)
             } else {
                 s.selected = .Pr { number }
-                s.pr_detail = .None
-                s.pr_detail_loading = true
-                s.loading_detail = true
-                StateAction.LoadPrDetail { number }
+                if s.demo {
+                    match demo_pr_detail_for(s, number) {
+                        .Some(detail) => {
+                            s.pr_detail = .Some(move detail)
+                            s.pr_detail_loading = false
+                            s.loading_detail = false
+                        }
+                        .None => {
+                            s.pr_detail = .None
+                            s.pr_detail_loading = false
+                            s.loading_detail = false
+                        }
+                    }
+                    StateAction.None
+                } else {
+                    s.pr_detail = .None
+                    s.pr_detail_loading = true
+                    s.loading_detail = true
+                    StateAction.LoadPrDetail { number }
+                }
             }
         }
         .SelectIssue { number } => {
@@ -915,18 +1041,42 @@ pub fn apply_msg(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> StateAc
                 copy_number_action(mut s, mut cmds, number)
             } else {
                 s.selected = .Issue { number }
-                s.issue_detail = .None
-                s.issue_detail_loading = true
-                s.loading_detail = true
-                StateAction.LoadIssueDetail { number }
+                if s.demo {
+                    match demo_issue_detail_for(s, number) {
+                        .Some(detail) => {
+                            s.issue_detail = .Some(move detail)
+                            s.issue_detail_loading = false
+                            s.loading_detail = false
+                        }
+                        .None => {
+                            s.issue_detail = .None
+                            s.issue_detail_loading = false
+                            s.loading_detail = false
+                        }
+                    }
+                    StateAction.None
+                } else {
+                    s.issue_detail = .None
+                    s.issue_detail_loading = true
+                    s.loading_detail = true
+                    StateAction.LoadIssueDetail { number }
+                }
             }
         }
         .SelectProject { number } => {
             s.selected_project_number = number
-            s.project_items.clear()
-            s.selected = .None
-            s.loading_detail = true
-            StateAction.LoadProjectItems { project_number: number }
+            if s.demo {
+                if s.project_items.len() == 0u64 {
+                    s.project_items = blithub.demo.project_items()
+                }
+                s.loading_detail = false
+                StateAction.None
+            } else {
+                s.project_items.clear()
+                s.selected = .None
+                s.loading_detail = true
+                StateAction.LoadProjectItems { project_number: number }
+            }
         }
         .SelectProjectItem { index } => {
             let copied = if index < s.project_items.len() && s.project_items[index].number > 0u64 {
@@ -950,10 +1100,22 @@ pub fn apply_msg(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> StateAc
                 copy_number_action(mut s, mut cmds, number)
             } else {
                 s.popout_pr_number = number
-                s.popout_pr_detail = .None
-                s.popout_pr_detail_loading = true
-                s.popout_pr_detail_open = true
-                StateAction.LoadPrDetail { number }
+                if s.demo {
+                    match demo_pr_detail_for(s, number) {
+                        .Some(detail) => {
+                            s.popout_pr_detail = .Some(move detail)
+                        }
+                        .None => { s.popout_pr_detail = .None }
+                    }
+                    s.popout_pr_detail_loading = false
+                    s.popout_pr_detail_open = true
+                    StateAction.None
+                } else {
+                    s.popout_pr_detail = .None
+                    s.popout_pr_detail_loading = true
+                    s.popout_pr_detail_open = true
+                    StateAction.LoadPrDetail { number }
+                }
             }
         }
         .SelectPopoutIssue { number } => {
@@ -961,10 +1123,22 @@ pub fn apply_msg(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> StateAc
                 copy_number_action(mut s, mut cmds, number)
             } else {
                 s.popout_issue_number = number
-                s.popout_issue_detail = .None
-                s.popout_issue_detail_loading = true
-                s.popout_issue_detail_open = true
-                StateAction.LoadIssueDetail { number }
+                if s.demo {
+                    match demo_issue_detail_for(s, number) {
+                        .Some(detail) => {
+                            s.popout_issue_detail = .Some(move detail)
+                        }
+                        .None => { s.popout_issue_detail = .None }
+                    }
+                    s.popout_issue_detail_loading = false
+                    s.popout_issue_detail_open = true
+                    StateAction.None
+                } else {
+                    s.popout_issue_detail = .None
+                    s.popout_issue_detail_loading = true
+                    s.popout_issue_detail_open = true
+                    StateAction.LoadIssueDetail { number }
+                }
             }
         }
         .SelectPopoutProjectItem { index } => {
