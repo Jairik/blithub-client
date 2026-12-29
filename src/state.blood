@@ -12,6 +12,12 @@ pub enum SelectedItem {
 }
 
 @derive(Copy, Eq)
+pub enum IssueSortField { Updated, Newest, Number, Comments, Priority, Size, Title }
+
+@derive(Copy, Eq)
+pub enum SortDir { Desc, Asc }
+
+@derive(Copy, Eq)
 pub enum ActiveModal { None, ThemePicker, PollSettings, ProjectPicker, Keybindings }
 
 pub enum StateAction {
@@ -65,6 +71,15 @@ pub enum Msg {
     SelectIssue { number: u64 }
     SelectProject { number: u64 }
     SelectProjectItem { index: u64 }
+    SelectPopoutPr { number: u64 }
+    SelectPopoutIssue { number: u64 }
+    SelectPopoutProjectItem { index: u64 }
+    ClosePopoutPrDetail
+    ClosePopoutIssueDetail
+    ClosePopoutProjectDetail
+    CycleIssueSort
+    ToggleIssueSortDir
+    SetIssueSort { field: IssueSortField }
     DragSplitLeft { dx: f32 }
     DragSplitMid { dx: f32 }
     OpenModal { modal: ActiveModal }
@@ -119,6 +134,20 @@ pub struct State {
     pub selected: SelectedItem = .None
     pub pr_detail: Option<blithub.model.PrDetail> = .None
     pub issue_detail: Option<blithub.model.IssueDetail> = .None
+    pub pr_detail_loading: bool = false
+    pub issue_detail_loading: bool = false
+    pub popout_pr_number: u64 = 0
+    pub popout_pr_detail: Option<blithub.model.PrDetail> = .None
+    pub popout_pr_detail_loading: bool = false
+    pub popout_pr_detail_open: bool = false
+    pub popout_issue_number: u64 = 0
+    pub popout_issue_detail: Option<blithub.model.IssueDetail> = .None
+    pub popout_issue_detail_loading: bool = false
+    pub popout_issue_detail_open: bool = false
+    pub popout_project_item: Option<u64> = .None
+    pub popout_project_detail_open: bool = false
+    pub issue_sort: IssueSortField = .Updated
+    pub issue_sort_dir: SortDir = .Desc
     pub loading_dashboard: bool = false
     pub loading_detail: bool = false
     pub last_error: str = ""
@@ -266,6 +295,20 @@ pub fn init_state(cfg: blithub.model.AppConfig, cli: blithub.config.CliArgs, con
         selected: .None
         pr_detail: .None
         issue_detail: .None
+        pr_detail_loading: false
+        issue_detail_loading: false
+        popout_pr_number: 0u64
+        popout_pr_detail: .None
+        popout_pr_detail_loading: false
+        popout_pr_detail_open: false
+        popout_issue_number: 0u64
+        popout_issue_detail: .None
+        popout_issue_detail_loading: false
+        popout_issue_detail_open: false
+        popout_project_item: .None
+        popout_project_detail_open: false
+        issue_sort: .Updated
+        issue_sort_dir: .Desc
         loading_dashboard: false
         loading_detail: false
         last_error: ""
@@ -367,7 +410,7 @@ priv fn move_selection_prs(mut s: State, delta: i64) -> StateAction {
     let number = items[next.to_u64()].number
     s.selected = .Pr { number }
     s.pr_detail = .None
-    s.issue_detail = .None
+    s.pr_detail_loading = true
     s.loading_detail = true
     StateAction.LoadPrDetail { number }
 }
@@ -402,7 +445,7 @@ priv fn move_selection_issues(mut s: State, delta: i64) -> StateAction {
     let number = items[next.to_u64()].number
     s.selected = .Issue { number }
     s.issue_detail = .None
-    s.pr_detail = .None
+    s.issue_detail_loading = true
     s.loading_detail = true
     StateAction.LoadIssueDetail { number }
 }
@@ -453,8 +496,8 @@ priv fn move_selection_projects(mut s: State, delta: i64) -> StateAction {
         .Some(orig) => {
             s.selected = .ProjectItem { index: orig }
             s.loading_detail = false
-            s.pr_detail = .None
-            s.issue_detail = .None
+            s.pr_detail_loading = false
+            s.issue_detail_loading = false
             StateAction.None
         }
         .None => StateAction.None,
@@ -579,6 +622,18 @@ pub fn apply_msg(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> StateAc
                     s.selected = .None
                     s.pr_detail = .None
                     s.issue_detail = .None
+                    s.pr_detail_loading = false
+                    s.issue_detail_loading = false
+                    s.popout_pr_number = 0u64
+                    s.popout_pr_detail = .None
+                    s.popout_pr_detail_loading = false
+                    s.popout_pr_detail_open = false
+                    s.popout_issue_number = 0u64
+                    s.popout_issue_detail = .None
+                    s.popout_issue_detail_loading = false
+                    s.popout_issue_detail_open = false
+                    s.popout_project_item = .None
+                    s.popout_project_detail_open = false
                     s.project_items.clear()
                     s.seconds_until_poll = blithub.model.effective_poll_secs(s.poll_cfg, s.rate_limit)
                     s.poll_elapsed_ms = 0u64
@@ -767,6 +822,8 @@ pub fn apply_msg(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> StateAc
             s.selected = .None
             s.pr_detail = .None
             s.issue_detail = .None
+            s.pr_detail_loading = false
+            s.issue_detail_loading = false
             s.loading_detail = false
             StateAction.None
         }
@@ -785,14 +842,14 @@ pub fn apply_msg(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> StateAc
         .SelectPr { number } => {
             s.selected = .Pr { number }
             s.pr_detail = .None
-            s.issue_detail = .None
+            s.pr_detail_loading = true
             s.loading_detail = true
             StateAction.LoadPrDetail { number }
         }
         .SelectIssue { number } => {
             s.selected = .Issue { number }
             s.issue_detail = .None
-            s.pr_detail = .None
+            s.issue_detail_loading = true
             s.loading_detail = true
             StateAction.LoadIssueDetail { number }
         }
@@ -805,7 +862,62 @@ pub fn apply_msg(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> StateAc
         }
         .SelectProjectItem { index } => {
             s.selected = .ProjectItem { index }
+            s.pr_detail_loading = false
+            s.issue_detail_loading = false
             s.loading_detail = false
+            StateAction.None
+        }
+        .SelectPopoutPr { number } => {
+            s.popout_pr_number = number
+            s.popout_pr_detail = .None
+            s.popout_pr_detail_loading = true
+            s.popout_pr_detail_open = true
+            StateAction.LoadPrDetail { number }
+        }
+        .SelectPopoutIssue { number } => {
+            s.popout_issue_number = number
+            s.popout_issue_detail = .None
+            s.popout_issue_detail_loading = true
+            s.popout_issue_detail_open = true
+            StateAction.LoadIssueDetail { number }
+        }
+        .SelectPopoutProjectItem { index } => {
+            s.popout_project_item = .Some(index)
+            s.popout_project_detail_open = true
+            StateAction.None
+        }
+        .ClosePopoutPrDetail => {
+            s.popout_pr_number = 0u64
+            s.popout_pr_detail = .None
+            s.popout_pr_detail_loading = false
+            s.popout_pr_detail_open = false
+            StateAction.None
+        }
+        .ClosePopoutIssueDetail => {
+            s.popout_issue_number = 0u64
+            s.popout_issue_detail = .None
+            s.popout_issue_detail_loading = false
+            s.popout_issue_detail_open = false
+            StateAction.None
+        }
+        .ClosePopoutProjectDetail => {
+            s.popout_project_item = .None
+            s.popout_project_detail_open = false
+            StateAction.None
+        }
+        .CycleIssueSort => {
+            s.issue_sort = issue_sort_next(s.issue_sort)
+            StateAction.None
+        }
+        .ToggleIssueSortDir => {
+            s.issue_sort_dir = match s.issue_sort_dir {
+                .Desc => .Asc,
+                .Asc => .Desc,
+            }
+            StateAction.None
+        }
+        .SetIssueSort { field } => {
+            s.issue_sort = field
             StateAction.None
         }
         .DragSplitLeft { dx } => {
@@ -939,6 +1051,203 @@ priv fn issue_state_matches(issue: blithub.model.IssueItem, filter: blithub.mode
     }
 }
 
+// ---------------------------------------------------------------------------
+// Detail loading caches
+// ---------------------------------------------------------------------------
+
+pub fn apply_pr_detail_loaded(mut s: State, move detail: blithub.model.PrDetail, move rate_limit: Option<blithub.model.RateLimitInfo>) {
+    let number = detail.number
+    let main_match = match s.selected {
+        .Pr { number: n } => n == number,
+        _ => false,
+    }
+    let popout_match = s.popout_pr_number > 0u64 && s.popout_pr_number == number
+    if main_match {
+        s.pr_detail = .Some(detail.clone())
+        s.pr_detail_loading = false
+        s.loading_detail = false
+    }
+    if popout_match {
+        s.popout_pr_detail = .Some(detail.clone())
+        s.popout_pr_detail_loading = false
+        s.popout_pr_detail_open = true
+    }
+    if main_match || popout_match {
+        s.last_error = ""
+    }
+    match move rate_limit {
+        .Some(rl) => {
+            s.rate_limit = rl
+            s.seconds_until_poll = blithub.model.effective_poll_secs(s.poll_cfg, s.rate_limit)
+        }
+        .None => {}
+    }
+}
+
+pub fn apply_issue_detail_loaded(mut s: State, move detail: blithub.model.IssueDetail, move rate_limit: Option<blithub.model.RateLimitInfo>) {
+    let number = detail.number
+    let main_match = match s.selected {
+        .Issue { number: n } => n == number,
+        _ => false,
+    }
+    let popout_match = s.popout_issue_number > 0u64 && s.popout_issue_number == number
+    if main_match {
+        s.issue_detail = .Some(detail.clone())
+        s.issue_detail_loading = false
+        s.loading_detail = false
+    }
+    if popout_match {
+        s.popout_issue_detail = .Some(detail.clone())
+        s.popout_issue_detail_loading = false
+        s.popout_issue_detail_open = true
+    }
+    if main_match || popout_match {
+        s.last_error = ""
+    }
+    match move rate_limit {
+        .Some(rl) => {
+            s.rate_limit = rl
+            s.seconds_until_poll = blithub.model.effective_poll_secs(s.poll_cfg, s.rate_limit)
+        }
+        .None => {}
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Issue sorting
+// ---------------------------------------------------------------------------
+
+pub fn issue_sort_label(field: IssueSortField) -> str {
+    match field {
+        .Updated => "Updated",
+        .Newest => "Newest",
+        .Number => "Number",
+        .Comments => "Comments",
+        .Priority => "Priority",
+        .Size => "Size",
+        .Title => "Title",
+    }
+}
+
+pub fn issue_sort_next(field: IssueSortField) -> IssueSortField {
+    match field {
+        .Updated => .Newest,
+        .Newest => .Number,
+        .Number => .Comments,
+        .Comments => .Priority,
+        .Priority => .Size,
+        .Size => .Title,
+        .Title => .Updated,
+    }
+}
+
+pub fn issue_sort_dir_arrow(dir: SortDir) -> str {
+    match dir {
+        .Desc => "↓",
+        .Asc => "↑",
+    }
+}
+
+priv fn flip_ordering(o: std.Ordering) -> std.Ordering {
+    if o is std.Ordering.Less { std.Ordering.Greater }
+    else if o is std.Ordering.Greater { std.Ordering.Less }
+    else { std.Ordering.Equal }
+}
+
+priv fn cmp_u64(a: u64, b: u64) -> std.Ordering {
+    if a < b { std.Ordering.Less }
+    else if a > b { std.Ordering.Greater }
+    else { std.Ordering.Equal }
+}
+
+priv fn is_word_alnum(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+}
+
+priv fn has_word_token(hay: str, word: str) -> bool {
+    let h = std.text.lower(hay)
+    let w = std.text.lower(word)
+    let wn = w.len()
+    let n = h.len()
+    if wn == 0u64 || wn > n { return false }
+    let i = 0u64
+    while i + wn <= n {
+        if std.text.matches_at(h, i, w) {
+            let before_ok = if i == 0u64 { true } else { !is_word_alnum(std.text.byte(h, i - 1u64)) }
+            let after_ok = if i + wn >= n { true } else { !is_word_alnum(std.text.byte(h, i + wn)) }
+            if before_ok && after_ok { return true }
+        }
+        i += 1u64
+    }
+    false
+}
+
+priv fn priority_rank_of_label(name: str) -> u64 {
+    let n = std.text.trim(name)
+    if has_word_token(n, "critical") || has_word_token(n, "p0") { 4u64 }
+    else if has_word_token(n, "high") || has_word_token(n, "p1") { 3u64 }
+    else if has_word_token(n, "medium") || has_word_token(n, "p2") { 2u64 }
+    else if has_word_token(n, "low") || has_word_token(n, "p3") { 1u64 }
+    else { 0u64 }
+}
+
+priv fn size_rank_of_label(name: str) -> u64 {
+    let n = std.text.trim(name)
+    if has_word_token(n, "x-large") || has_word_token(n, "xl") || has_word_token(n, "extra large") { 5u64 }
+    else if has_word_token(n, "large") { 4u64 }
+    else if has_word_token(n, "medium") { 3u64 }
+    else if has_word_token(n, "small") { 2u64 }
+    else if has_word_token(n, "x-small") || has_word_token(n, "xs") { 1u64 }
+    else { 0u64 }
+}
+
+pub fn issue_priority_rank(issue: blithub.model.IssueItem) -> u64 {
+    let best = 0u64
+    for lbl in issue.labels {
+        let r = priority_rank_of_label(lbl.name)
+        if r > best { best = r }
+    }
+    best
+}
+
+pub fn issue_size_rank(issue: blithub.model.IssueItem) -> u64 {
+    let best = 0u64
+    for lbl in issue.labels {
+        let r = size_rank_of_label(lbl.name)
+        if r > best { best = r }
+    }
+    best
+}
+
+priv fn issue_updated_desc(a: blithub.model.IssueItem, b: blithub.model.IssueItem) -> std.Ordering {
+    let c = std.text.cmp(b.updated_at.clone(), a.updated_at.clone())
+    if c is std.Ordering.Equal { cmp_u64(a.number, b.number) } else { c }
+}
+
+priv fn compare_issues(
+    a: blithub.model.IssueItem,
+    b: blithub.model.IssueItem,
+    field: IssueSortField,
+    dir: SortDir,
+) -> std.Ordering {
+    let primary = match field {
+        .Updated => std.text.cmp(a.updated_at.clone(), b.updated_at.clone()),
+        .Newest => std.text.cmp(a.created_at.clone(), b.created_at.clone()),
+        .Number => cmp_u64(a.number, b.number),
+        .Comments => cmp_u64(a.comment_count, b.comment_count),
+        .Priority => cmp_u64(issue_priority_rank(a), issue_priority_rank(b)),
+        .Size => cmp_u64(issue_size_rank(a), issue_size_rank(b)),
+        .Title => std.text.cmp(std.text.lower(a.title), std.text.lower(b.title)),
+    }
+    if primary is std.Ordering.Equal {
+        issue_updated_desc(a, b)
+    } else if dir is SortDir.Desc {
+        flip_ordering(primary)
+    } else {
+        primary
+    }
+}
+
 pub fn filtered_prs(s: State) -> Vec<blithub.model.PrItem> {
     let out: Vec<blithub.model.PrItem> = []
     let query = s.search_input.value
@@ -978,6 +1287,9 @@ pub fn filtered_issues(s: State) -> Vec<blithub.model.IssueItem> {
         if !blithub.model.matches_query(hay, query) { continue }
         out.push(issue.clone())
     }
+    let field = s.issue_sort
+    let dir = s.issue_sort_dir
+    out.sort_by { a, b => compare_issues(a, b, field, dir) }
     out
 }
 

@@ -75,6 +75,7 @@ pub struct IssueItem {
     pub url: str
     pub author: str
     pub updated_at: str
+    pub created_at: str
     pub comment_count: u64
     pub assignees: Vec<str>
     pub labels: Vec<Label>

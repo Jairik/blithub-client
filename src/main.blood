@@ -119,19 +119,11 @@ priv fn apply_worker_event(mut s: blithub.state.State, move ev: blithub.poller.W
             .None
         }
         .PrDetailLoaded { detail, rate_limit } => {
-            s.pr_detail = .Some(detail)
-            s.issue_detail = .None
-            s.loading_detail = false
-            s.last_error = ""
-            apply_rate_limit(mut s, move rate_limit)
+            blithub.state.apply_pr_detail_loaded(mut s, move detail, move rate_limit)
             .None
         }
         .IssueDetailLoaded { detail, rate_limit } => {
-            s.issue_detail = .Some(detail)
-            s.pr_detail = .None
-            s.loading_detail = false
-            s.last_error = ""
-            apply_rate_limit(mut s, move rate_limit)
+            blithub.state.apply_issue_detail_loaded(mut s, move detail, move rate_limit)
             .None
         }
         .ProjectItemsLoaded { project_number, items, rate_limit } => {
@@ -148,6 +140,10 @@ priv fn apply_worker_event(mut s: blithub.state.State, move ev: blithub.poller.W
             s.last_error = message
             s.loading_dashboard = false
             s.loading_detail = false
+            s.pr_detail_loading = false
+            s.issue_detail_loading = false
+            s.popout_pr_detail_loading = false
+            s.popout_issue_detail_loading = false
             .None
         }
         .WorkspaceRepoDetected { dir, repo, error } => {
@@ -196,28 +192,28 @@ pub fn shell(s: blithub.state.State, mut sh: ui.app.Shell<blithub.state.WinId, b
 
     if s.popped_issues {
         sh.window_with(.Issues, "BLithub — Issues", ui.app.WindowSpec {
-            kind: .Standard { initial_size: ui.app.Size.new(640.0, 720.0) }
+            kind: .Standard { initial_size: ui.app.Size.new(1120.0, 760.0) }
             theme: kt
         })
         sh.on_close(.DockPanel { panel: .Issues })
     }
     if s.popped_prs {
         sh.window_with(.Prs, "BLithub — Pull Requests", ui.app.WindowSpec {
-            kind: .Standard { initial_size: ui.app.Size.new(680.0, 720.0) }
+            kind: .Standard { initial_size: ui.app.Size.new(1120.0, 760.0) }
             theme: kt
         })
         sh.on_close(.DockPanel { panel: .Prs })
     }
     if s.popped_projects {
         sh.window_with(.Projects, "BLithub — Projects", ui.app.WindowSpec {
-            kind: .Standard { initial_size: ui.app.Size.new(640.0, 720.0) }
+            kind: .Standard { initial_size: ui.app.Size.new(1120.0, 760.0) }
             theme: kt
         })
         sh.on_close(.DockPanel { panel: .Projects })
     }
     if s.popped_detail {
         sh.window_with(.Detail, "BLithub — Detail", ui.app.WindowSpec {
-            kind: .Standard { initial_size: ui.app.Size.new(760.0, 720.0) }
+            kind: .Standard { initial_size: ui.app.Size.new(820.0, 760.0) }
             theme: kt
         })
         sh.on_close(.DockDetail)

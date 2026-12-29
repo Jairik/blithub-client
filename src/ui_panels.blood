@@ -213,6 +213,26 @@ priv fn pill(mut v: ui.View<blithub.state.Msg>, key: str, label: str, tone: ui.C
     })
 }
 
+priv fn number_badge(
+    mut v: ui.View<blithub.state.Msg>,
+    key: str,
+    number: u64,
+    p: blithub.theme.Palette,
+    m: blithub.theme.DensityMetrics,
+) {
+    let badge_st = v.style(ui.Style {
+        bg: .Some(ui.Color.over_srgb(p.surface_raised, p.accent, 0.20))
+        border: .Some(ui.Color.over_srgb(p.border, p.accent, 0.55))
+        border_w: 1.0
+        radius: 5.0
+        pad: ui.Insets.xy(6.0, 1.5)
+    })
+    let num_st = v.style(text_style(p, m.font_meta + 0.5, ui.FACE_MONO, p.accent))
+    v.row(key, ui.Box { style: badge_st, w: .Hug, h: .Hug, align: .Center }, |mut v| {
+        v.text("num", "#${number}", num_st)
+    })
+}
+
 priv fn label_tone(lbl: blithub.model.Label, p: blithub.theme.Palette) -> ui.Color {
     let base = blithub.theme.parse_hex_color(lbl.color, p.info)
     ui.Color.mix_srgb(base, p.text, 0.30)
@@ -233,7 +253,7 @@ priv fn draw_label_pills(
         for li in 0..show {
             let lbl = labels[li]
             let tone = label_tone(lbl, p)
-            pill(mut v, "${key}_${li}", truncate_str(lbl.name, 16u64), tone, p)
+            pill(mut v, "${key}_${li}", lbl.name.clone(), tone, p)
         }
         if labels.len() > max_labels {
             let extra = labels.len() - max_labels
@@ -506,6 +526,11 @@ priv fn draw_issue_filters(
         v.button_styled("issue_filter_open", "Open", open_st, .SetIssueState { filter: .Open })
         v.button_styled("issue_filter_closed", "Closed", closed_st, .SetIssueState { filter: .Closed })
         v.button_styled("issue_filter_all", "All", all_st, .SetIssueState { filter: .All })
+        v.spacer("issue_filter_grow", .Fill, .Fixed { pt: 1.0 })
+        let sort_label = "Sort: ${blithub.state.issue_sort_label(s.issue_sort)}"
+        let dir_label = blithub.state.issue_sort_dir_arrow(s.issue_sort_dir)
+        v.button_box("issue_sort_field", sort_label, .Hug, .Fixed { pt: CONTROL_H }, idle_btn, .CycleIssueSort)
+        v.button_box("issue_sort_dir", dir_label, .Fixed { pt: 32.0 }, .Fixed { pt: CONTROL_H }, idle_btn, .ToggleIssueSortDir)
     })
 }
 
@@ -514,10 +539,10 @@ priv fn draw_issue_list(
     s: blithub.state.State,
     p: blithub.theme.Palette,
     m: blithub.theme.DensityMetrics,
+    popout: bool,
 ) {
     let row_idle = v.style(blithub.theme.row_style(p, m, false, false))
     let row_sel = v.style(blithub.theme.row_style(p, m, false, true))
-    let num_st = v.style(text_style(p, m.font_meta, ui.FACE_MONO, p.text_muted))
     let title_st = v.style(text_style(p, m.font_title, ui.FACE_SEMIBOLD, p.text))
     let meta_st = v.style(text_style(p, m.font_meta, ui.FACE_REGULAR, p.text_muted))
     let empty_st = v.style(text_style(p, m.font_body, ui.FACE_REGULAR, p.text_subtle))
@@ -531,9 +556,18 @@ priv fn draw_issue_list(
             })
         }
         for issue in items {
-            let selected = match s.selected {
-                .Issue { number } => number == issue.number,
-                _ => false,
+            let selected = if popout {
+                s.popout_issue_number > 0u64 && s.popout_issue_number == issue.number
+            } else {
+                match s.selected {
+                    .Issue { number } => number == issue.number,
+                    _ => false,
+                }
+            }
+            let click_msg: blithub.state.Msg = if popout {
+                .SelectPopoutIssue { number: issue.number }
+            } else {
+                .SelectIssue { number: issue.number }
             }
             let row_st = if selected { row_sel } else { row_idle }
             let tone = state_color(p, issue.state, false)
@@ -544,10 +578,10 @@ priv fn draw_issue_list(
                 ""
             }
             v.col("issue_row_${issue.number}", ui.Box { style: row_st, w: .Fill, h: .Hug, gap: 3.0 }, |mut v| {
-                v.on_click(.SelectIssue { number: issue.number })
+                v.on_click(click_msg.clone())
                 v.row("issue_top", ui.Box { w: .Fill, h: .Hug, gap: m.gap, align: .Center }, |mut v| {
                     pill(mut v, "state", state_text, tone, p)
-                    v.text("num", "#${issue.number}", num_st)
+                    number_badge(mut v, "num_badge", issue.number, p, m)
                     v.text_box("title", issue.title, .Fill, .Hug, title_st)
                 })
                 v.text_box("meta", "@${issue.author} · ${issue.comment_count} comments${assignee_text}", .Fill, .Hug, meta_st)
@@ -598,7 +632,7 @@ priv fn draw_issues_panel(
             v.button_styled("issues_popout", "↗", idle_btn, .PopOutPanel { panel: .Issues })
         })
         draw_issue_filters(mut v, s, p, m)
-        draw_issue_list(mut v, s, p, m)
+        draw_issue_list(mut v, s, p, m, false)
     })
 }
 
@@ -639,8 +673,8 @@ priv fn ci_tone(p: blithub.theme.Palette, ci_state: str) -> ui.Color {
 }
 
 priv fn pr_branch_text(head_ref: str, base_ref: str) -> str {
-    let h = truncate_str(std.text.trim(head_ref), 24u64)
-    let b = truncate_str(std.text.trim(base_ref), 16u64)
+    let h = std.text.trim(head_ref)
+    let b = std.text.trim(base_ref)
     if h.len() == 0u64 { b }
     else if b.len() == 0u64 { h }
     else { "${h} → ${b}" }
@@ -651,10 +685,10 @@ priv fn draw_pr_list(
     s: blithub.state.State,
     p: blithub.theme.Palette,
     m: blithub.theme.DensityMetrics,
+    popout: bool,
 ) {
     let row_idle = v.style(blithub.theme.row_style(p, m, false, false))
     let row_sel = v.style(blithub.theme.row_style(p, m, false, true))
-    let num_st = v.style(text_style(p, m.font_meta, ui.FACE_MONO, p.text_muted))
     let title_st = v.style(text_style(p, m.font_title, ui.FACE_SEMIBOLD, p.text))
     let meta_st = v.style(text_style(p, m.font_meta, ui.FACE_REGULAR, p.text_muted))
     let branch_st = v.style(text_style(p, m.font_meta, ui.FACE_MONO, p.text_muted))
@@ -671,23 +705,32 @@ priv fn draw_pr_list(
             })
         }
         for pr in items {
-            let selected = match s.selected {
-                .Pr { number } => number == pr.number,
-                _ => false,
+            let selected = if popout {
+                s.popout_pr_number > 0u64 && s.popout_pr_number == pr.number
+            } else {
+                match s.selected {
+                    .Pr { number } => number == pr.number,
+                    _ => false,
+                }
+            }
+            let click_msg: blithub.state.Msg = if popout {
+                .SelectPopoutPr { number: pr.number }
+            } else {
+                .SelectPr { number: pr.number }
             }
             let row_st = if selected { row_sel } else { row_idle }
             let tone = state_color(p, pr.state, pr.is_draft)
             let state_text = std.text.upper(std.text.trim(pr.state))
             let branch_text = pr_branch_text(pr.head_ref, pr.base_ref)
             v.col("pr_row_${pr.number}", ui.Box { style: row_st, w: .Fill, h: .Hug, gap: 3.0 }, |mut v| {
-                v.on_click(.SelectPr { number: pr.number })
+                v.on_click(click_msg.clone())
                 v.row("pr_top", ui.Box { w: .Fill, h: .Hug, gap: m.gap, align: .Center }, |mut v| {
                     pill(mut v, "state", state_text, tone, p)
                     if pr.is_draft { pill(mut v, "draft", "DRAFT", p.draft, p) }
                     if pr.ci_state.len() > 0u64 {
                         pill(mut v, "ci", truncate_str(std.text.upper(pr.ci_state), 10u64), ci_tone(p, pr.ci_state), p)
                     }
-                    v.text("num", "#${pr.number}", num_st)
+                    number_badge(mut v, "num_badge", pr.number, p, m)
                     v.text_box("title", pr.title, .Fill, .Hug, title_st)
                 })
                 v.row("pr_branch_row", ui.Box { w: .Fill, h: .Hug, gap: m.gap, align: .Center }, |mut v| {
@@ -731,7 +774,7 @@ priv fn draw_prs_panel(
             v.button_styled("prs_popout", "↗", idle_btn, .PopOutPanel { panel: .Prs })
         })
         draw_pr_filters(mut v, s, p, m)
-        draw_pr_list(mut v, s, p, m)
+        draw_pr_list(mut v, s, p, m, false)
     })
 }
 
@@ -817,6 +860,7 @@ priv fn draw_project_item_list(
     s: blithub.state.State,
     p: blithub.theme.Palette,
     m: blithub.theme.DensityMetrics,
+    popout: bool,
 ) {
     let row_idle = v.style(blithub.theme.row_style(p, m, false, false))
     let row_sel = v.style(blithub.theme.row_style(p, m, false, true))
@@ -869,21 +913,33 @@ priv fn draw_project_item_list(
                         for ii in 0..stage.items.len() {
                             let item = stage.items[ii]
                             let original_ix = project_original_index(s, item.id)
-                            let selected = match s.selected {
-                                .ProjectItem { index } => index == original_ix,
-                                _ => false,
+                            let selected = if popout {
+                                match s.popout_project_item {
+                                    .Some(index) => index == original_ix,
+                                    .None => false,
+                                }
+                            } else {
+                                match s.selected {
+                                    .ProjectItem { index } => index == original_ix,
+                                    _ => false,
+                                }
+                            }
+                            let click_msg: blithub.state.Msg = if popout {
+                                .SelectPopoutProjectItem { index: original_ix }
+                            } else {
+                                .SelectProjectItem { index: original_ix }
                             }
                             let row_st = if selected { row_sel } else { row_idle }
                             let type_label = project_type_label(item.item_type)
                             let type_tone = project_type_tone(p, type_label)
                             let extra_fields = project_item_fields_text(item)
                             v.row("project_item_${original_ix}", ui.Box { style: row_st, w: .Fill, h: .Hug, gap: m.gap, align: .Center }, |mut v| {
-                                v.on_click(.SelectProjectItem { index: original_ix })
+                                v.on_click(click_msg.clone())
                                 v.rect("accent", ui.Box { style: accent_st, w: .Fixed { pt: 3.0 }, h: .Fixed { pt: 20.0 } })
                                 v.col("item_body_${original_ix}", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }, |mut v| {
                                     v.row("item_top_${original_ix}", ui.Box { w: .Fill, h: .Hug, gap: m.gap, align: .Center }, |mut v| {
                                         if type_label.len() > 0u64 { pill(mut v, "item_type", type_label, type_tone, p) }
-                                        if item.number > 0u64 { v.text("item_num", "#${item.number}", meta_st) }
+                                        if item.number > 0u64 { number_badge(mut v, "item_num_badge", item.number, p, m) }
                                         v.text_box("item_title", item.title, .Fill, .Hug, title_st)
                                     })
                                     if extra_fields.len() > 0u64 {
@@ -923,7 +979,7 @@ priv fn draw_projects_panel(
             v.button_styled("projects_popout", "↗", idle_btn, .PopOutPanel { panel: .Projects })
         })
         draw_project_selector(mut v, s, p, m)
-        draw_project_item_list(mut v, s, p, m)
+        draw_project_item_list(mut v, s, p, m, false)
     })
 }
 
@@ -966,6 +1022,34 @@ priv fn selected_url(s: blithub.state.State) -> str {
     }
 }
 
+priv fn draw_markdown_body(
+    mut v: ui.View<blithub.state.Msg>,
+    body: str,
+    p: blithub.theme.Palette,
+) {
+    let rendered = blithub.markdown.render_markdown(move v, body, p)
+    v = rendered
+}
+
+priv fn draw_description_card(
+    mut v: ui.View<blithub.state.Msg>,
+    key: str,
+    body: str,
+    p: blithub.theme.Palette,
+    m: blithub.theme.DensityMetrics,
+) {
+    let box_st = v.style(ui.Style {
+        bg: .Some(p.surface_sunken)
+        border: .Some(p.border)
+        border_w: 1.0
+        radius: 6.0
+        pad: ui.Insets.all(m.gap * 1.5)
+    })
+    v.col("${key}_card", ui.Box { style: box_st, w: .Fill, h: .Hug, gap: m.gap }, |mut v| {
+        draw_markdown_body(mut v, body.clone(), p)
+    })
+}
+
 priv fn draw_comments(
     mut v: ui.View<blithub.state.Msg>,
     key: str,
@@ -974,7 +1058,6 @@ priv fn draw_comments(
     m: blithub.theme.DensityMetrics,
 ) {
     let meta_st = v.style(text_style(p, m.font_meta, ui.FACE_MEDIUM, p.text_muted))
-    let body_st = v.style(text_style(p, m.font_body, ui.FACE_REGULAR, p.text))
     for ci in 0..comments.len() {
         let c = comments[ci]
         let box_st = v.style(ui.Style {
@@ -986,7 +1069,7 @@ priv fn draw_comments(
         })
         v.col("${key}_${ci}", ui.Box { style: box_st, w: .Fill, h: .Hug, gap: m.gap }, |mut v| {
             v.text("c_meta", "@${c.author} · ${c.created_at}", meta_st)
-            v.text_box("c_body", c.body, .Fill, .Hug, body_st)
+            draw_markdown_body(mut v, c.body.clone(), p)
         })
     }
 }
@@ -995,6 +1078,8 @@ priv fn draw_pr_detail(
     mut v: ui.View<blithub.state.Msg>,
     s: blithub.state.State,
     number: u64,
+    detail: Option<blithub.model.PrDetail>,
+    loading: bool,
     p: blithub.theme.Palette,
     m: blithub.theme.DensityMetrics,
 ) {
@@ -1009,7 +1094,7 @@ priv fn draw_pr_detail(
         let pr = s.prs[ix]
         let tone = state_color(p, pr.state, pr.is_draft)
         v.row("pr_detail_head", ui.Box { w: .Fill, h: .Hug, gap: m.gap, align: .Center }, |mut v| {
-            v.text("d_pr_num", "#${pr.number}", meta_st)
+            number_badge(mut v, "d_pr_num_badge", pr.number, p, m)
             pill(mut v, "d_pr_state", pr.state, tone, p)
             if pr.is_draft { pill(mut v, "d_pr_draft", "DRAFT", p.draft, p) }
             if pr.ci_state.len() > 0 { v.text("d_pr_ci", "CI: ${pr.ci_state}", meta_st) }
@@ -1035,7 +1120,7 @@ priv fn draw_pr_detail(
         v.text("d_pr_missing", "Pull request #${number} is not in the loaded list.", empty_st)
     }
 
-    match s.pr_detail {
+    match detail {
         .Some(d) => {
             if d.loaded {
                 let decision = if d.review_decision.len() > 0 { d.review_decision.clone() } else { "none" }
@@ -1047,7 +1132,7 @@ priv fn draw_pr_detail(
                 }
                 if d.body.len() > 0 {
                     v.text("d_pr_body_label", "Description", section_st)
-                    v.text_box("d_pr_body", d.body, .Fill, .Hug, body_st)
+                    draw_description_card(mut v, "d_pr_body", d.body.clone(), p, m)
                 }
                 if d.checks.len() > 0 {
                     v.text("d_pr_checks_label", "Checks (${d.checks.len()})", section_st)
@@ -1066,7 +1151,7 @@ priv fn draw_pr_detail(
             }
         }
         .None => {
-            if s.loading_detail {
+            if loading {
                 v.text("d_pr_loading", "Loading details…", meta_st)
             } else {
                 v.text("d_pr_no_detail", "No extra details loaded.", meta_st)
@@ -1079,12 +1164,13 @@ priv fn draw_issue_detail(
     mut v: ui.View<blithub.state.Msg>,
     s: blithub.state.State,
     number: u64,
+    detail: Option<blithub.model.IssueDetail>,
+    loading: bool,
     p: blithub.theme.Palette,
     m: blithub.theme.DensityMetrics,
 ) {
     let title_st = v.style(text_style(p, m.font_title + 2.0, ui.FACE_BOLD, p.text))
     let section_st = v.style(text_style(p, m.font_title, ui.FACE_SEMIBOLD, p.text_muted))
-    let body_st = v.style(text_style(p, m.font_body, ui.FACE_REGULAR, p.text))
     let meta_st = v.style(text_style(p, m.font_meta, ui.FACE_REGULAR, p.text_muted))
     let empty_st = v.style(text_style(p, m.font_body, ui.FACE_REGULAR, p.text_subtle))
 
@@ -1093,7 +1179,7 @@ priv fn draw_issue_detail(
         let issue = s.issues[ix]
         let tone = state_color(p, issue.state, false)
         v.row("issue_detail_head", ui.Box { w: .Fill, h: .Hug, gap: m.gap, align: .Center }, |mut v| {
-            v.text("d_issue_num", "#${issue.number}", meta_st)
+            number_badge(mut v, "d_issue_num_badge", issue.number, p, m)
             pill(mut v, "d_issue_state", issue.state, tone, p)
             if issue.state_reason.len() > 0 { v.text("d_issue_reason", issue.state_reason, meta_st) }
         })
@@ -1116,7 +1202,7 @@ priv fn draw_issue_detail(
         v.text("d_issue_missing", "Issue #${number} is not in the loaded list.", empty_st)
     }
 
-    match s.issue_detail {
+    match detail {
         .Some(d) => {
             if d.loaded {
                 if d.milestone.len() > 0 {
@@ -1124,7 +1210,7 @@ priv fn draw_issue_detail(
                 }
                 if d.body.len() > 0 {
                     v.text("d_issue_body_label", "Description", section_st)
-                    v.text_box("d_issue_body", d.body, .Fill, .Hug, body_st)
+                    draw_description_card(mut v, "d_issue_body", d.body.clone(), p, m)
                 }
                 if d.comments.len() > 0 {
                     v.text("d_issue_comments_label", "Comments (${d.comments.len()})", section_st)
@@ -1135,7 +1221,7 @@ priv fn draw_issue_detail(
             }
         }
         .None => {
-            if s.loading_detail {
+            if loading {
                 v.text("d_issue_loading", "Loading details…", meta_st)
             } else {
                 v.text("d_issue_no_detail", "No extra details loaded.", meta_st)
@@ -1161,7 +1247,7 @@ priv fn draw_project_item_detail(
         let tone = if lower_eq(item.state, "closed") { p.merged } else { p.info }
         v.row("proj_detail_head", ui.Box { w: .Fill, h: .Hug, gap: m.gap, align: .Center }, |mut v| {
             if item.item_type.len() > 0 { v.text("proj_type", item.item_type, meta_st) }
-            if item.number > 0u64 { v.text("proj_num", "#${item.number}", meta_st) }
+            if item.number > 0u64 { number_badge(mut v, "proj_num_badge", item.number, p, m) }
             if item.state.len() > 0 { pill(mut v, "proj_state", item.state, tone, p) }
             if item.status.len() > 0 { pill(mut v, "proj_status", item.status, p.accent, p) }
         })
@@ -1189,24 +1275,32 @@ priv fn draw_detail_body(
     m: blithub.theme.DensityMetrics,
 ) {
     let empty_st = v.style(text_style(p, m.font_body, ui.FACE_REGULAR, p.text_subtle))
-    v.scroll("detail_scroll", ui.Box { w: .Fill, h: .Fill, gap: m.gap * 1.5 }, |mut v| {
-        match s.selected {
-            .Pr { number } => draw_pr_detail(mut v, s, number, p, m),
-            .Issue { number } => draw_issue_detail(mut v, s, number, p, m),
-            .ProjectItem { index } => draw_project_item_detail(mut v, s, index, p, m),
-            .None => {
-                let box_st = v.style(ui.Style {
-                    bg: .Some(p.surface_sunken)
-                    border: .Some(p.border)
-                    border_w: 1.0
-                    radius: 6.0
-                    pad: ui.Insets.all(m.gap * 2.0)
-                })
-                v.col("detail_empty", ui.Box { style: box_st, w: .Fill, h: .Hug, align: .Center }, |mut v| {
-                    v.text("detail_empty_t", "Select an issue, pull request, or project item to view details.", empty_st)
-                })
+    v.scroll("detail_scroll", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }, |mut v| {
+        v.col("detail_content", ui.Box { w: .Fill, h: .Hug, gap: m.gap * 1.5 }, |mut v| {
+            match s.selected {
+                .Pr { number } => {
+                    let loading = s.pr_detail_loading || s.loading_detail
+                    draw_pr_detail(mut v, s, number, s.pr_detail.clone(), loading, p, m)
+                }
+                .Issue { number } => {
+                    let loading = s.issue_detail_loading || s.loading_detail
+                    draw_issue_detail(mut v, s, number, s.issue_detail.clone(), loading, p, m)
+                }
+                .ProjectItem { index } => draw_project_item_detail(mut v, s, index, p, m),
+                .None => {
+                    let box_st = v.style(ui.Style {
+                        bg: .Some(p.surface_sunken)
+                        border: .Some(p.border)
+                        border_w: 1.0
+                        radius: 6.0
+                        pad: ui.Insets.all(m.gap * 2.0)
+                    })
+                    v.col("detail_empty", ui.Box { style: box_st, w: .Fill, h: .Hug, align: .Center }, |mut v| {
+                        v.text("detail_empty_t", "Select an issue, pull request, or project item to view details.", empty_st)
+                    })
+                }
             }
-        }
+        })
     })
 }
 
@@ -1894,15 +1988,192 @@ priv fn standalone_root_style(mut v: ui.View<blithub.state.Msg>, p: blithub.them
     })
 }
 
+priv fn pr_url_for(s: blithub.state.State, number: u64) -> str {
+    match find_pr_index(s, number) {
+        .Some(ix) => s.prs[ix].url.clone(),
+        .None => "",
+    }
+}
+
+priv fn issue_url_for(s: blithub.state.State, number: u64) -> str {
+    match find_issue_index(s, number) {
+        .Some(ix) => s.issues[ix].url.clone(),
+        .None => "",
+    }
+}
+
+priv fn popout_list_width(vp_w: f32, m: blithub.theme.DensityMetrics) -> f32 {
+    let total = if vp_w > 100.0 { vp_w } else { 1120.0 }
+    let outer_pad = m.gap * 4.0
+    let split_gap = m.gap * 1.5
+    let inner = if total - outer_pad - split_gap > 240.0 { total - outer_pad - split_gap } else { 240.0 }
+    if inner < 420.0 { inner * 0.5 } else { inner * 0.48 }
+}
+
+priv fn popout_detail_header(
+    mut v: ui.View<blithub.state.Msg>,
+    key: str,
+    title: str,
+    url: str,
+    close_msg: blithub.state.Msg,
+    p: blithub.theme.Palette,
+    m: blithub.theme.DensityMetrics,
+    header_st: ui.StyleId,
+    title_st: ui.StyleId,
+    idle_btn: ui.StyleId,
+    active_btn: ui.StyleId,
+) {
+    v.row("${key}_header", ui.Box { style: header_st, w: .Fill, h: .Fixed { pt: m.header_h }, gap: m.gap, align: .Center }, |mut v| {
+        v.text("${key}_title", title, title_st)
+        v.spacer("${key}_grow", .Fill, .Fixed { pt: 1.0 })
+        if url.len() > 0u64 {
+            v.button_box("${key}_open", "Open in Browser", .Hug, .Fixed { pt: CONTROL_H }, active_btn, .OpenExternalUrl { url: url.clone() })
+        }
+        v.button_box("${key}_close", "×", .Fixed { pt: 32.0 }, .Fixed { pt: CONTROL_H }, idle_btn, close_msg.clone())
+    })
+}
+
+priv fn draw_popout_issue_detail_pane(
+    mut v: ui.View<blithub.state.Msg>,
+    s: blithub.state.State,
+    p: blithub.theme.Palette,
+    m: blithub.theme.DensityMetrics,
+) {
+    let frame_st = v.style(blithub.theme.panel_style(p, m))
+    let header_st = v.style(blithub.theme.panel_header_style(p, m))
+    let title_st = v.style(text_style(p, m.font_title, ui.FACE_SEMIBOLD, p.text))
+    let idle_btn = v.style(small_button_style(p, m, false))
+    let active_btn = v.style(small_button_style(p, m, true))
+    let number = s.popout_issue_number
+    let url = issue_url_for(s, number)
+    v.col("popout_issue_detail_pane", ui.Box { style: frame_st, w: .Fill, h: .Fill, gap: m.gap }, |mut v| {
+        popout_detail_header(
+            mut v,
+            "popout_issue_detail",
+            "Issue #${number}",
+            url,
+            .ClosePopoutIssueDetail,
+            p,
+            m,
+            header_st,
+            title_st,
+            idle_btn,
+            active_btn,
+        )
+        v.scroll("popout_issue_detail_scroll", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }, |mut v| {
+            v.col("popout_issue_detail_content", ui.Box { w: .Fill, h: .Hug, gap: m.gap * 1.5 }, |mut v| {
+                draw_issue_detail(mut v, s, number, s.popout_issue_detail.clone(), s.popout_issue_detail_loading, p, m)
+            })
+        })
+    })
+}
+
+priv fn draw_popout_pr_detail_pane(
+    mut v: ui.View<blithub.state.Msg>,
+    s: blithub.state.State,
+    p: blithub.theme.Palette,
+    m: blithub.theme.DensityMetrics,
+) {
+    let frame_st = v.style(blithub.theme.panel_style(p, m))
+    let header_st = v.style(blithub.theme.panel_header_style(p, m))
+    let title_st = v.style(text_style(p, m.font_title, ui.FACE_SEMIBOLD, p.text))
+    let idle_btn = v.style(small_button_style(p, m, false))
+    let active_btn = v.style(small_button_style(p, m, true))
+    let number = s.popout_pr_number
+    let url = pr_url_for(s, number)
+    v.col("popout_pr_detail_pane", ui.Box { style: frame_st, w: .Fill, h: .Fill, gap: m.gap }, |mut v| {
+        popout_detail_header(
+            mut v,
+            "popout_pr_detail",
+            "Pull Request #${number}",
+            url,
+            .ClosePopoutPrDetail,
+            p,
+            m,
+            header_st,
+            title_st,
+            idle_btn,
+            active_btn,
+        )
+        v.scroll("popout_pr_detail_scroll", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }, |mut v| {
+            v.col("popout_pr_detail_content", ui.Box { w: .Fill, h: .Hug, gap: m.gap * 1.5 }, |mut v| {
+                draw_pr_detail(mut v, s, number, s.popout_pr_detail.clone(), s.popout_pr_detail_loading, p, m)
+            })
+        })
+    })
+}
+
+priv fn draw_popout_project_detail_pane(
+    mut v: ui.View<blithub.state.Msg>,
+    s: blithub.state.State,
+    p: blithub.theme.Palette,
+    m: blithub.theme.DensityMetrics,
+) {
+    let frame_st = v.style(blithub.theme.panel_style(p, m))
+    let header_st = v.style(blithub.theme.panel_header_style(p, m))
+    let title_st = v.style(text_style(p, m.font_title, ui.FACE_SEMIBOLD, p.text))
+    let body_st = v.style(text_style(p, m.font_body, ui.FACE_REGULAR, p.text_muted))
+    let idle_btn = v.style(small_button_style(p, m, false))
+    let active_btn = v.style(small_button_style(p, m, true))
+    let url = match s.popout_project_item {
+        .Some(index) => if index < s.project_items.len() { s.project_items[index].url.clone() } else { "" },
+        .None => "",
+    }
+    let pane_title = "Project Item"
+    match s.popout_project_item {
+        .Some(index) => {
+            if index < s.project_items.len() && s.project_items[index].number > 0u64 {
+                pane_title = "Item #${s.project_items[index].number}"
+            }
+        }
+        .None => {}
+    }
+    v.col("popout_project_detail_pane", ui.Box { style: frame_st, w: .Fill, h: .Fill, gap: m.gap }, |mut v| {
+        popout_detail_header(
+            mut v,
+            "popout_project_detail",
+            pane_title,
+            url,
+            .ClosePopoutProjectDetail,
+            p,
+            m,
+            header_st,
+            title_st,
+            idle_btn,
+            active_btn,
+        )
+        v.scroll("popout_project_detail_scroll", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }, |mut v| {
+            v.col("popout_project_detail_content", ui.Box { w: .Fill, h: .Hug, gap: m.gap * 1.5 }, |mut v| {
+                match s.popout_project_item {
+                    .Some(index) => draw_project_item_detail(mut v, s, index, p, m),
+                    .None => v.text("popout_project_missing", "Select a project item.", body_st),
+                }
+            })
+        })
+    })
+}
+
 priv fn draw_standalone_issues(s: blithub.state.State, mut v: ui.View<blithub.state.Msg>) {
     let p = blithub.theme.palette(s.theme)
     let m = blithub.theme.metrics(s.density)
     let kt = blithub.theme.kit_theme(s.theme)
     let root_st = standalone_root_style(mut v, p, m)
+    let popout_open = (s.popout_issue_detail_open || s.popout_issue_number > 0u64) && s.popout_issue_number > 0u64
     v.col("standalone_issues", ui.Box { style: root_st, w: .Fill, h: .Fill, gap: m.gap * 1.5, pad: ui.Insets.all(m.gap * 2.0) }, |mut v| {
         draw_dock_header(mut v, s, p, m, kt, "Issues", "${s.issues.len()} items", .Issues)
-        draw_issue_filters(mut v, s, p, m)
-        draw_issue_list(mut v, s, p, m)
+        if popout_open {
+            let left_w = popout_list_width(v.vp().w, m)
+            v.row("popout_issues_split", ui.Box { w: .Fill, h: .Fill, gap: m.gap * 1.5, align: .Start }, |mut v| {
+                v.col("popout_issues_list_pane", ui.Box { w: .Fixed { pt: left_w }, h: .Fill, gap: m.gap }, |mut v| {
+                    draw_issue_filters(mut v, s, p, m)
+                    draw_issue_list(mut v, s, p, m, true)
+                })
+                draw_popout_issue_detail_pane(mut v, s, p, m)
+            })
+        } else {
+            draw_issue_filters(mut v, s, p, m)
+            draw_issue_list(mut v, s, p, m, true)
+        }
     })
 }
 
@@ -1911,10 +2182,22 @@ priv fn draw_standalone_prs(s: blithub.state.State, mut v: ui.View<blithub.state
     let m = blithub.theme.metrics(s.density)
     let kt = blithub.theme.kit_theme(s.theme)
     let root_st = standalone_root_style(mut v, p, m)
+    let popout_open = (s.popout_pr_detail_open || s.popout_pr_number > 0u64) && s.popout_pr_number > 0u64
     v.col("standalone_prs", ui.Box { style: root_st, w: .Fill, h: .Fill, gap: m.gap * 1.5, pad: ui.Insets.all(m.gap * 2.0) }, |mut v| {
         draw_dock_header(mut v, s, p, m, kt, "Pull Requests", "${s.prs.len()} items", .Prs)
-        draw_pr_filters(mut v, s, p, m)
-        draw_pr_list(mut v, s, p, m)
+        if popout_open {
+            let left_w = popout_list_width(v.vp().w, m)
+            v.row("popout_prs_split", ui.Box { w: .Fill, h: .Fill, gap: m.gap * 1.5, align: .Start }, |mut v| {
+                v.col("popout_prs_list_pane", ui.Box { w: .Fixed { pt: left_w }, h: .Fill, gap: m.gap }, |mut v| {
+                    draw_pr_filters(mut v, s, p, m)
+                    draw_pr_list(mut v, s, p, m, true)
+                })
+                draw_popout_pr_detail_pane(mut v, s, p, m)
+            })
+        } else {
+            draw_pr_filters(mut v, s, p, m)
+            draw_pr_list(mut v, s, p, m, true)
+        }
     })
 }
 
@@ -1923,10 +2206,22 @@ priv fn draw_standalone_projects(s: blithub.state.State, mut v: ui.View<blithub.
     let m = blithub.theme.metrics(s.density)
     let kt = blithub.theme.kit_theme(s.theme)
     let root_st = standalone_root_style(mut v, p, m)
+    let popout_open = s.popout_project_detail_open || s.popout_project_item.is_some()
     v.col("standalone_projects", ui.Box { style: root_st, w: .Fill, h: .Fill, gap: m.gap * 1.5, pad: ui.Insets.all(m.gap * 2.0) }, |mut v| {
         draw_dock_header(mut v, s, p, m, kt, "Projects", "${s.project_items.len()} items", .Projects)
-        draw_project_selector(mut v, s, p, m)
-        draw_project_item_list(mut v, s, p, m)
+        if popout_open {
+            let left_w = popout_list_width(v.vp().w, m)
+            v.row("popout_projects_split", ui.Box { w: .Fill, h: .Fill, gap: m.gap * 1.5, align: .Start }, |mut v| {
+                v.col("popout_projects_list_pane", ui.Box { w: .Fixed { pt: left_w }, h: .Fill, gap: m.gap }, |mut v| {
+                    draw_project_selector(mut v, s, p, m)
+                    draw_project_item_list(mut v, s, p, m, true)
+                })
+                draw_popout_project_detail_pane(mut v, s, p, m)
+            })
+        } else {
+            draw_project_selector(mut v, s, p, m)
+            draw_project_item_list(mut v, s, p, m, true)
+        }
     })
 }
 
@@ -2050,6 +2345,7 @@ priv fn sample_state() -> blithub.state.State {
         url: "https://example.com/acme/widgets/issues/12"
         author: "carol"
         updated_at: "2026-01-01T00:00:00Z"
+        created_at: "2025-12-31T00:00:00Z"
         comment_count: 2u64
         assignees: ["alice"]
         labels: [blithub.model.Label { name: "crash", color: "#ffaa00" }]

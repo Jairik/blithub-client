@@ -87,6 +87,7 @@ priv fn sample_state() -> blithub.state.State {
         url: "https://example.com/acme/widgets/issues/12"
         author: "carol"
         updated_at: "2026-01-01T00:00:00Z"
+        created_at: "2025-12-31T00:00:00Z"
         comment_count: 2u64
         assignees: ["alice"]
         labels: [blithub.model.Label { name: "crash", color: "#ffaa00" }]
@@ -99,6 +100,7 @@ priv fn sample_state() -> blithub.state.State {
         url: "https://example.com/acme/widgets/issues/13"
         author: "dave"
         updated_at: "2026-01-01T00:00:00Z"
+        created_at: "2025-12-30T00:00:00Z"
         comment_count: 0u64
         assignees: []
         labels: [blithub.model.Label { name: "docs", color: "#00aaff" }]
@@ -111,6 +113,7 @@ priv fn sample_state() -> blithub.state.State {
         url: "https://example.com/acme/widgets/issues/14"
         author: "carol"
         updated_at: "2025-12-01T00:00:00Z"
+        created_at: "2025-11-01T00:00:00Z"
         comment_count: 1u64
         assignees: []
         labels: [blithub.model.Label { name: "crash", color: "#ffaa00" }]
@@ -1547,4 +1550,397 @@ test "headless Runner opens, pops out, and docks back windows" {
             assert r.is_open(.Main)
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Issue sorting, independent popout detail, and markdown detail rendering
+// ---------------------------------------------------------------------------
+
+priv fn issue_sort_fixture(
+    number: u64,
+    title: str,
+    updated_at: str,
+    created_at: str,
+    comments: u64,
+    labels: Vec<blithub.model.Label>,
+) -> blithub.model.IssueItem {
+    blithub.model.IssueItem {
+        number
+        title: title.clone()
+        state: "OPEN"
+        state_reason: ""
+        url: "https://example.com/acme/widgets/issues/${number}"
+        author: "alice"
+        updated_at: updated_at.clone()
+        created_at: created_at.clone()
+        comment_count: comments
+        assignees: []
+        labels: labels.clone()
+    }
+}
+
+priv fn lbl(name: str) -> blithub.model.Label {
+    blithub.model.Label { name: name.clone(), color: "#ffaa00" }
+}
+
+test "issue sorting supports all fields, label parsers, direction, and sort messages" {
+    let s = sample_state()
+    s.issues.clear()
+    s.issues.push(issue_sort_fixture(
+        10u64,
+        "Zeta",
+        "2026-01-05T00:00:00Z",
+        "2026-01-01T00:00:00Z",
+        3u64,
+        [lbl("Priority: Low"), lbl("Size: XS")],
+    ))
+    s.issues.push(issue_sort_fixture(
+        11u64,
+        "alpha",
+        "2026-01-02T00:00:00Z",
+        "2026-01-04T00:00:00Z",
+        1u64,
+        [lbl("Priority: High"), lbl("Size: XL")],
+    ))
+    s.issues.push(issue_sort_fixture(
+        12u64,
+        "Beta",
+        "2026-01-04T00:00:00Z",
+        "2026-01-02T00:00:00Z",
+        5u64,
+        [lbl("Priority: Medium"), lbl("Size: Medium")],
+    ))
+    s.issues.push(issue_sort_fixture(
+        13u64,
+        "gamma",
+        "2026-01-01T00:00:00Z",
+        "2026-01-05T00:00:00Z",
+        2u64,
+        [lbl("priority: p0"), lbl("size: large")],
+    ))
+    s.issues.push(issue_sort_fixture(
+        14u64,
+        "Delta",
+        "2026-01-03T00:00:00Z",
+        "2026-01-03T00:00:00Z",
+        4u64,
+        [lbl("Priority: Critical"), lbl("Size: Small")],
+    ))
+
+    s.issue_sort = .Updated
+    s.issue_sort_dir = .Desc
+    let updated = blithub.state.filtered_issues(s)
+    assert updated.len() == 5u64
+    assert updated[0u64].number == 10u64
+    assert updated[1u64].number == 12u64
+    assert updated[2u64].number == 14u64
+    assert updated[3u64].number == 11u64
+    assert updated[4u64].number == 13u64
+
+    s.issue_sort = .Newest
+    s.issue_sort_dir = .Desc
+    let newest = blithub.state.filtered_issues(s)
+    assert newest[0u64].number == 13u64
+    assert newest[1u64].number == 11u64
+    assert newest[2u64].number == 14u64
+    assert newest[3u64].number == 12u64
+    assert newest[4u64].number == 10u64
+
+    s.issue_sort = .Number
+    s.issue_sort_dir = .Desc
+    let num_desc = blithub.state.filtered_issues(s)
+    assert num_desc[0u64].number == 14u64
+    assert num_desc[4u64].number == 10u64
+    s.issue_sort_dir = .Asc
+    let num_asc = blithub.state.filtered_issues(s)
+    assert num_asc[0u64].number == 10u64
+    assert num_asc[4u64].number == 14u64
+
+    s.issue_sort = .Comments
+    s.issue_sort_dir = .Desc
+    let comments_desc = blithub.state.filtered_issues(s)
+    assert comments_desc[0u64].number == 12u64
+    assert comments_desc[1u64].number == 14u64
+    assert comments_desc[2u64].number == 10u64
+    assert comments_desc[3u64].number == 13u64
+    assert comments_desc[4u64].number == 11u64
+    s.issue_sort_dir = .Asc
+    let comments_asc = blithub.state.filtered_issues(s)
+    assert comments_asc[0u64].number == 11u64
+    assert comments_asc[4u64].number == 12u64
+
+    s.issue_sort = .Priority
+    s.issue_sort_dir = .Desc
+    let prio_desc = blithub.state.filtered_issues(s)
+    // Critical (#14, newer) before P0 (#13), then High, Medium, Low.
+    assert prio_desc[0u64].number == 14u64
+    assert prio_desc[1u64].number == 13u64
+    assert prio_desc[2u64].number == 11u64
+    assert prio_desc[3u64].number == 12u64
+    assert prio_desc[4u64].number == 10u64
+    s.issue_sort_dir = .Asc
+    let prio_asc = blithub.state.filtered_issues(s)
+    assert prio_asc[0u64].number == 10u64
+    assert prio_asc[1u64].number == 12u64
+    assert prio_asc[2u64].number == 11u64
+    assert prio_asc[3u64].number == 14u64
+    assert prio_asc[4u64].number == 13u64
+
+    s.issue_sort = .Size
+    s.issue_sort_dir = .Desc
+    let size_desc = blithub.state.filtered_issues(s)
+    assert size_desc[0u64].number == 11u64
+    assert size_desc[1u64].number == 13u64
+    assert size_desc[2u64].number == 12u64
+    assert size_desc[3u64].number == 14u64
+    assert size_desc[4u64].number == 10u64
+    s.issue_sort_dir = .Asc
+    let size_asc = blithub.state.filtered_issues(s)
+    assert size_asc[0u64].number == 10u64
+    assert size_asc[4u64].number == 11u64
+
+    s.issue_sort = .Title
+    s.issue_sort_dir = .Asc
+    let title_asc = blithub.state.filtered_issues(s)
+    assert title_asc[0u64].number == 11u64 // alpha
+    assert title_asc[1u64].number == 12u64 // Beta
+    assert title_asc[2u64].number == 14u64 // Delta
+    assert title_asc[3u64].number == 13u64 // gamma
+    assert title_asc[4u64].number == 10u64 // Zeta
+    s.issue_sort_dir = .Desc
+    let title_desc = blithub.state.filtered_issues(s)
+    assert title_desc[0u64].number == 10u64
+    assert title_desc[4u64].number == 11u64
+
+    let sm = sample_state()
+    assert sm.issue_sort is .Updated
+    assert sm.issue_sort_dir is .Desc
+    let _ = dispatch(mut sm, .CycleIssueSort)
+    assert sm.issue_sort is .Newest
+    let _ = dispatch(mut sm, .CycleIssueSort)
+    assert sm.issue_sort is .Number
+    let _ = dispatch(mut sm, .CycleIssueSort)
+    assert sm.issue_sort is .Comments
+    let _ = dispatch(mut sm, .CycleIssueSort)
+    assert sm.issue_sort is .Priority
+    let _ = dispatch(mut sm, .CycleIssueSort)
+    assert sm.issue_sort is .Size
+    let _ = dispatch(mut sm, .CycleIssueSort)
+    assert sm.issue_sort is .Title
+    let _ = dispatch(mut sm, .CycleIssueSort)
+    assert sm.issue_sort is .Updated
+    let _ = dispatch(mut sm, .ToggleIssueSortDir)
+    assert sm.issue_sort_dir is .Asc
+    let _ = dispatch(mut sm, .SetIssueSort { field: .Priority })
+    assert sm.issue_sort is .Priority
+    assert headless_window_nodes(.Issues, sm, 900.0, 640.0) > 0u64
+}
+
+test "independent popout detail keeps Main and popout caches separate and renders headlessly" {
+    let s = sample_state()
+    s.pr_detail = .None
+    s.issue_detail = .None
+    s.popout_pr_detail = .None
+    s.popout_issue_detail = .None
+    s.popped_issues = true
+    s.prs.push(blithub.model.PrItem {
+        number: 458u64
+        title: "Feature: rich markdown detail preview"
+        state: "OPEN"
+        is_draft: false
+        url: "https://example.com/acme/widgets/pull/458"
+        author: "alice"
+        updated_at: "2026-01-10T00:00:00Z"
+        head_ref: "feature/rich-markdown-detail-preview-with-a-long-branch-name"
+        base_ref: "main"
+        mergeable: "MERGEABLE"
+        ci_state: "SUCCESS"
+        additions: 42u64
+        deletions: 7u64
+        changed_files: 4u64
+        comment_count: 2u64
+        review_requests: []
+        labels: [lbl("Type: Enhancement"), lbl("Source: Nightly")]
+    })
+    s.issues.push(blithub.model.IssueItem {
+        number: 468u64
+        title: "Issue: sorted issues and popped out detail"
+        state: "OPEN"
+        state_reason: ""
+        url: "https://example.com/acme/widgets/issues/468"
+        author: "carol"
+        updated_at: "2026-01-09T00:00:00Z"
+        created_at: "2026-01-08T00:00:00Z"
+        comment_count: 1u64
+        assignees: []
+        labels: [lbl("Priority: High"), lbl("Size: Large")]
+    })
+
+    // Select PR #458 in Main.
+    let a_main = dispatch(mut s, .SelectPr { number: 458u64 })
+    assert a_main is .LoadPrDetail { number: 458u64 }
+    assert s.pr_detail_loading
+    match s.selected {
+        .Pr { number } => assert number == 458u64,
+        _ => assert false,
+    }
+
+    // Select Issue #468 in the Issues popout; Main selection stays PR #458.
+    let a_pop = dispatch(mut s, .SelectPopoutIssue { number: 468u64 })
+    assert a_pop is .LoadIssueDetail { number: 468u64 }
+    assert s.popout_issue_number == 468u64
+    assert s.popout_issue_detail_open
+    assert s.popout_issue_detail_loading
+    match s.selected {
+        .Pr { number } => assert number == 458u64,
+        _ => assert false,
+    }
+
+    let pr_body = "## Summary\n\n- [x] Markdown description\n\n```diff\n-old\n+new\n```\n"
+    let issue_body = "### Repro\n\n1. Step one\n2. Step two\n\n> Quoted note\n<details>\n<summary>More</summary>\n\nHidden details\n</details>\n"
+    blithub.state.apply_pr_detail_loaded(mut s, blithub.model.PrDetail {
+        number: 458u64
+        body: pr_body.clone()
+        merge_state_status: "CLEAN"
+        review_decision: "APPROVED"
+        assignees: ["alice"]
+        checks: [blithub.model.CheckItem { name: "CI", status: "COMPLETED", conclusion: "SUCCESS", url: "" }]
+        comments: [blithub.model.CommentItem { author: "bob", body: "**LGTM**", created_at: "2026-01-10" }]
+        loaded: true
+    }, .None)
+    match s.pr_detail {
+        .Some(d) => assert d.number == 458u64,
+        .None => assert false,
+    }
+    assert s.issue_detail is .None
+
+    blithub.state.apply_issue_detail_loaded(mut s, blithub.model.IssueDetail {
+        number: 468u64
+        body: issue_body.clone()
+        milestone: "v1"
+        comments: [blithub.model.CommentItem { author: "dave", body: "Steps confirmed with `cargo test`", created_at: "2026-01-09" }]
+        loaded: true
+    }, .None)
+    match s.popout_issue_detail {
+        .Some(d) => assert d.number == 468u64,
+        .None => assert false,
+    }
+    // Main PR detail remains intact while popout issue detail is also loaded.
+    match s.pr_detail {
+        .Some(d) => assert d.number == 458u64,
+        .None => assert false,
+    }
+    assert headless_window_nodes(.Main, s, 1440.0, 900.0) > 0u64
+    assert headless_window_nodes(.Issues, s, 1200.0, 760.0) > 0u64
+    assert headless_window_nodes(.Issues, s, 520.0, 480.0) > 0u64
+
+    // Closing the popout detail collapses it without touching Main's PR detail.
+    let a_close = dispatch(mut s, .ClosePopoutIssueDetail)
+    assert a_close is .None
+    assert !s.popout_issue_detail_open
+    assert s.popout_issue_number == 0u64
+    match s.pr_detail {
+        .Some(d) => assert d.number == 458u64,
+        .None => assert false,
+    }
+    assert headless_window_nodes(.Issues, s, 1200.0, 760.0) > 0u64
+
+    // PR popout detail pane works independently too.
+    let sp = sample_state()
+    sp.popped_prs = true
+    let _ = dispatch(mut sp, .SelectPopoutPr { number: 7u64 })
+    assert sp.popout_pr_number == 7u64 && sp.popout_pr_detail_open
+    blithub.state.apply_pr_detail_loaded(mut sp, blithub.model.PrDetail {
+        number: 7u64
+        body: "## Popout PR\n\nMarkdown body"
+        merge_state_status: "CLEAN"
+        review_decision: "APPROVED"
+        assignees: []
+        checks: []
+        comments: []
+        loaded: true
+    }, .None)
+    match sp.popout_pr_detail {
+        .Some(d) => assert d.number == 7u64,
+        .None => assert false,
+    }
+    assert headless_window_nodes(.Prs, sp, 1200.0, 760.0) > 0u64
+    let _ = dispatch(mut sp, .ClosePopoutPrDetail)
+    assert !sp.popout_pr_detail_open
+    assert sp.popout_pr_number == 0u64
+
+    // Project popout detail pane works independently too.
+    let sj = sample_state()
+    sj.popped_projects = true
+    let _ = dispatch(mut sj, .SelectPopoutProjectItem { index: 1u64 })
+    assert sj.popout_project_detail_open
+    match sj.popout_project_item {
+        .Some(index) => assert index == 1u64,
+        .None => assert false,
+    }
+    assert headless_window_nodes(.Projects, sj, 1200.0, 760.0) > 0u64
+    let _ = dispatch(mut sj, .ClosePopoutProjectDetail)
+    assert !sj.popout_project_detail_open
+    match sj.popout_project_item {
+        .None => {}
+        .Some(_) => assert false,
+    }
+}
+
+test "markdown renders in PR and issue detail views and comments headlessly" {
+    let md = "## Summary\n<!-- hidden comment -->\nThis adds **bold** text, `inline code`, and a [link](https://example.com).\n\n- [x] done item\n- [ ] todo item\n1. first\n2. second\n\n```diff\n@@ -1,2 +1,2 @@\n-old line\n+new line\n```\n\n| Area | Before | After |\n| --- | --- | --- |\n| Render | 12 | **24** |\n\n> Quoted regression note\n\n---\n\n<details>\n<summary>Changelog</summary>\n\nCollapsed detail body\n</details>\n"
+
+    let plain = sample_state()
+    plain.selected = .Pr { number: 7u64 }
+    plain.pr_detail = .Some(blithub.model.PrDetail {
+        number: 7u64
+        body: "Plain description"
+        merge_state_status: "CLEAN"
+        review_decision: "APPROVED"
+        assignees: []
+        checks: []
+        comments: []
+        loaded: true
+    })
+    let plain_nodes = headless_window_nodes(.Main, plain, 1400.0, 900.0)
+    assert plain_nodes > 0u64
+
+    let s = sample_state()
+    s.selected = .Pr { number: 7u64 }
+    s.pr_detail = .Some(blithub.model.PrDetail {
+        number: 7u64
+        body: md.clone()
+        merge_state_status: "CLEAN"
+        review_decision: "APPROVED"
+        assignees: ["alice"]
+        checks: [blithub.model.CheckItem { name: "CI", status: "COMPLETED", conclusion: "SUCCESS", url: "" }]
+        comments: [blithub.model.CommentItem { author: "bob", body: md.clone(), created_at: "2026-01-01" }]
+        loaded: true
+    })
+    let pr_nodes = headless_window_nodes(.Main, s, 1400.0, 900.0)
+    assert pr_nodes > plain_nodes
+
+    let si = sample_state()
+    si.selected = .Issue { number: 12u64 }
+    si.issue_detail = .Some(blithub.model.IssueDetail {
+        number: 12u64
+        body: md.clone()
+        milestone: "v1"
+        comments: [blithub.model.CommentItem { author: "carol", body: md.clone(), created_at: "2026-01-01" }]
+        loaded: true
+    })
+    assert headless_window_nodes(.Main, si, 1400.0, 900.0) > 0u64
+
+    let sp = sample_state()
+    sp.popped_issues = true
+    sp.popout_issue_detail_open = true
+    sp.popout_issue_number = 12u64
+    sp.popout_issue_detail = .Some(blithub.model.IssueDetail {
+        number: 12u64
+        body: md.clone()
+        milestone: "v1"
+        comments: [blithub.model.CommentItem { author: "carol", body: md.clone(), created_at: "2026-01-01" }]
+        loaded: true
+    })
+    assert headless_window_nodes(.Issues, sp, 1200.0, 760.0) > 0u64
 }

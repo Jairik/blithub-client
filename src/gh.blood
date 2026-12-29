@@ -117,7 +117,7 @@ pub fn build_dashboard_query(pr_state: blithub.model.StateFilter, issue_state: b
     q.push(issue_states)
     q.push("], orderBy: {field: UPDATED_AT, direction: DESC}) {\n")
     q.push("      nodes {\n")
-    q.push("        number\n        title\n        state\n        stateReason\n        url\n        updatedAt\n")
+    q.push("        number\n        title\n        state\n        stateReason\n        url\n        updatedAt\n        createdAt\n")
     q.push("        author { login }\n")
     q.push("        comments { totalCount }\n")
     q.push("        assignees(first: 5) { nodes { login } }\n")
@@ -451,6 +451,7 @@ priv fn parse_issue_item(v: std.json.Value) -> blithub.model.IssueItem {
         url: jstr(v, "url"),
         author: parse_author_login(v, "author"),
         updated_at: jstr(v, "updatedAt"),
+        created_at: jstr(v, "createdAt"),
         comment_count: jtotal(v, "comments"),
         assignees,
         labels,
