@@ -643,8 +643,8 @@ priv fn panel_frame_style(p: blithub.theme.Palette, m: blithub.theme.DensityMetr
     if focused {
         ui.Style {
             bg: .Some(p.surface)
-            border: .Some(p.border_focus)
-            border_w: 1.5
+            border: .Some(ui.Color.mix_srgb(p.border, p.border_focus, 0.20))
+            border_w: 1.0
             radius: 8.0
             pad: ui.Insets.all(m.gap * 2.0)
             color: .Some(p.text)
